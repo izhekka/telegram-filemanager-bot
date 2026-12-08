@@ -4,6 +4,7 @@ mod dl_utils;
 mod resolver;
 mod session;
 mod settings;
+mod source;
 mod state;
 mod types;
 
