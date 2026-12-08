@@ -1,5 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod api;
 mod settings;
+mod types;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
