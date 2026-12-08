@@ -575,7 +575,7 @@ by `state.rs`:
 | `TEAM_CHAT_IDS` | `/api/webhook` | Comma-separated allowlist of chat ids to ingest; v1 holds exactly one (the team group). |
 | `DESKTOP_API_KEY` | `/api/files`, `/api/config` | Random ≥32 bytes; shared with team via password manager. Gates MTProto creds too. |
 | `SUPABASE_URL` | all routes | Project URL. |
-| `SUPABASE_SERVICE_ROLE_KEY` | all routes | Server-only; never in any client; bypasses RLS (that's the point). |
+| `SUPABASE_SECRET_KEY` | all routes | New-style secret API key (`sb_secret_…`, Project Settings → API Keys); server-only; never in any client; bypasses RLS (that's the point). Replaces the legacy `service_role` JWT, which retires 2027-02-18. |
 | `TELEGRAM_API_ID` | `/api/config` | From my.telegram.org (one human, once — the team's app id). |
 | `TELEGRAM_API_HASH` | `/api/config` | Same as above. |
 | `TELEGRAM_BOT_TOKEN` | `/api/config` | From BotFather; rotatable; served to desktop per-launch. |

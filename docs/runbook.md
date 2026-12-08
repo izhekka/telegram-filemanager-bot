@@ -85,7 +85,7 @@ vars (names from `apps/server/.env.example`):
 | Var | Value source |
 |---|---|
 | `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → service_role key (**server-only, never client/git/chat**) |
+| `SUPABASE_SECRET_KEY` | Supabase → Project Settings → API Keys → create a **Secret API key** (`sb_secret_…`) (**server-only, never client/git/chat**) |
 | `TELEGRAM_WEBHOOK_SECRET` | random ≥32 chars — you generate it; also needed in step 3 |
 | `TEAM_CHAT_IDS` | the test group's chat id (negative, e.g. `-100…`); comma-separate for several chats; unset = ingest nothing |
 | `DESKTOP_API_KEY` | `pnpm new-api-key` output |
