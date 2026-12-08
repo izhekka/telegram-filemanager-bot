@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod api;
 mod settings;
+mod state;
 mod types;
 
 #[tauri::command]
