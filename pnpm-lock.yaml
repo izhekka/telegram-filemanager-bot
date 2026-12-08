@@ -6,7 +6,14 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      dotenv:
+        specifier: ^16.4.0
+        version: 16.6.1
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.15
 
   apps/server:
     dependencies:
@@ -43,7 +50,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@20.19.43)(vite@7.3.8(@types/node@20.19.43))
+        version: 5.1.2(@types/node@20.19.43)(vite@7.3.8(@types/node@20.19.43)(tsx@4.23.15))
 
   packages/shared:
     dependencies:
@@ -940,6 +947,10 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
+  dotenv@16.6.1:
+    resolution: {integrity: sha512-uBq4egWHTcTt33a72vpSG0z3HnPuIl6NqYcTrKEg2azoEyl2hpW0zqlxysq2pK9HlDIHyHyakeYaYnSAwd8bow==}
+    engines: {node: '>=12'}
+
   es-module-lexer@1.7.0:
     resolution: {integrity: sha512-jEQoCwk8hyb2AZziIOLhDqpm5+2ww5uIE6lkO/6jcOCusfk6LhMHpXXfBLXTZ7Ydyt0j4VoUQv6uGNYbdW+kBA==}
 
@@ -1140,6 +1151,11 @@ packages:
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
+  tsx@4.23.15:
+    resolution: {integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==}
+    engines: {node: '>=18.0.0'}
+    hasBin: true
 
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
@@ -1798,14 +1814,14 @@ snapshots:
     optionalDependencies:
       vite: 5.4.21(@types/node@20.19.43)
 
-  '@vitest/mocker@5.1.2(vite@7.3.8(@types/node@20.19.43))':
+  '@vitest/mocker@5.1.2(vite@7.3.8(@types/node@20.19.43)(tsx@4.23.15))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 7.3.8(@types/node@20.19.43)
+      vite: 7.3.8(@types/node@20.19.43)(tsx@4.23.15)
 
   '@vitest/pretty-format@2.1.9':
     dependencies:
@@ -1866,6 +1882,8 @@ snapshots:
 
   detect-libc@2.1.2:
     optional: true
+
+  dotenv@16.6.1: {}
 
   es-module-lexer@1.7.0: {}
 
@@ -2121,6 +2139,12 @@ snapshots:
   tslib@2.9.1:
     optional: true
 
+  tsx@4.23.15:
+    dependencies:
+      esbuild: 0.28.2
+    optionalDependencies:
+      fsevents: 2.3.3
+
   typescript@5.9.3: {}
 
   undici-types@6.21.0: {}
@@ -2152,7 +2176,7 @@ snapshots:
       '@types/node': 20.19.43
       fsevents: 2.3.3
 
-  vite@7.3.8(@types/node@20.19.43):
+  vite@7.3.8(@types/node@20.19.43)(tsx@4.23.15):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -2163,6 +2187,7 @@ snapshots:
     optionalDependencies:
       '@types/node': 20.19.43
       fsevents: 2.3.3
+      tsx: 4.23.15
 
   vitest@2.1.9(@types/node@20.19.43):
     dependencies:
@@ -2199,10 +2224,10 @@ snapshots:
       - supports-color
       - terser
 
-  vitest@5.1.2(@types/node@20.19.43)(vite@7.3.8(@types/node@20.19.43)):
+  vitest@5.1.2(@types/node@20.19.43)(vite@7.3.8(@types/node@20.19.43)(tsx@4.23.15)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@7.3.8(@types/node@20.19.43))
+      '@vitest/mocker': 5.1.2(vite@7.3.8(@types/node@20.19.43)(tsx@4.23.15))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -2213,7 +2238,7 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.5.1
       tinyglobby: 0.2.17
-      vite: 7.3.8(@types/node@20.19.43)
+      vite: 7.3.8(@types/node@20.19.43)(tsx@4.23.15)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 20.19.43
