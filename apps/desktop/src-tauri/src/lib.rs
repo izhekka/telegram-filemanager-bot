@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod api;
 mod dl_utils;
+mod downloader;
 mod resolver;
 mod session;
 mod settings;
