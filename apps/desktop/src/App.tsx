@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 import CatalogList from "./components/CatalogList";
+import FirstRunGate from "./components/FirstRunGate";
 import MediaTypeFilter from "./components/MediaTypeFilter";
+import QueuePanel from "./components/QueuePanel";
 import SearchBar from "./components/SearchBar";
 import { groupAlbums, type CatalogRow } from "./catalog";
 import { enqueueDownload, loadCatalog, openFolderDialog } from "./lib/tauri";
 
-function App() {
+function Main() {
   const [rows, setRows] = useState<CatalogRow[]>([]);
   const [q, setQ] = useState("");
   const [mediaType, setMediaType] = useState<string | null>(null);
@@ -60,6 +62,12 @@ function App() {
     }
   }, []);
 
+  const namesByUniqueId = new Map(
+    rows
+      .filter((r) => r.row.file_name !== null)
+      .map((r) => [r.row.file_unique_id, r.row.file_name as string]),
+  );
+
   return (
     <main className="container">
       <div className="toolbar">
@@ -71,8 +79,16 @@ function App() {
         {!loading && rows.length === 0 && <p className="muted">No files in the catalog yet.</p>}
         <CatalogList groups={groupAlbums(rows)} onDownload={(r) => void onDownload(r)} chosenDir={chosenDir} />
       </div>
+      <QueuePanel namesByUniqueId={namesByUniqueId} />
     </main>
   );
 }
 
-export default App;
+/** First-run gate: not configured => only the Settings screen renders. */
+export default function App() {
+  return (
+    <FirstRunGate>
+      <Main />
+    </FirstRunGate>
+  );
+}

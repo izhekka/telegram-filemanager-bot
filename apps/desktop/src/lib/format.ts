@@ -17,3 +17,14 @@ export function formatDate(iso: string): string {
     day: "numeric",
   });
 }
+
+export function speedEta(
+  elapsedMs: number,
+  bytes: number,
+  total: number,
+): { bps: number; etaSec: number | null } {
+  if (elapsedMs <= 0 || bytes <= 0) return { bps: 0, etaSec: null };
+  const bps = Math.round((bytes / elapsedMs) * 1000);
+  const remaining = Math.max(total - bytes, 0);
+  return { bps, etaSec: bps > 0 ? Math.ceil(remaining / bps) : null };
+}
