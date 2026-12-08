@@ -1,7 +1,12 @@
 use std::fmt;
 
+use serde::Deserialize;
+
 use crate::types::{ApiError, FilesResponse, TgConfig};
 
+// Deserialize (missing Option fields => None) because Task 12 passes this struct
+// straight through as a tauri command argument (pre-flight ruling).
+#[derive(Debug, Clone, Deserialize)]
 pub struct ListParams {
     pub q: Option<String>,
     pub media_type: Option<String>,

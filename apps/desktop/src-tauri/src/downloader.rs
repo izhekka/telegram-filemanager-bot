@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -219,7 +219,7 @@ impl Queue {
             let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
             let aligned = (len / CHUNK_SIZE as u64) * CHUNK_SIZE as u64;
             match File::options().append(true).open(&part).await {
-                Ok(mut f) => {
+                Ok(f) => {
                     if let Err(e) = f.set_len(aligned).await {
                         fail(&id, format!("resume failed: {e}"));
                         *self.current.lock().unwrap() = None;
@@ -235,7 +235,7 @@ impl Queue {
             }
         } else {
             match File::create(&part).await {
-                Ok(mut f) => match f.set_len(info.size).await {
+                Ok(f) => match f.set_len(info.size).await {
                     Ok(()) => (f, 0, 0),
                     Err(e) => {
                         fail(&id, format!("pre-allocation failed: {e}"));
