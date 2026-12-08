@@ -1,49 +1,76 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
+import CatalogList from "./components/CatalogList";
+import MediaTypeFilter from "./components/MediaTypeFilter";
+import SearchBar from "./components/SearchBar";
+import { groupAlbums, type CatalogRow } from "./catalog";
+import { enqueueDownload, loadCatalog, openFolderDialog } from "./lib/tauri";
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+  const [rows, setRows] = useState<CatalogRow[]>([]);
+  const [q, setQ] = useState("");
+  const [mediaType, setMediaType] = useState<string | null>(null);
+  const [chosenDir, setChosenDir] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const chosenDirRef = useRef(chosenDir);
+  chosenDirRef.current = chosenDir;
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+  const refresh = useCallback(async (q: string, mediaType: string | null) => {
+    setLoading(true);
+    try {
+      setRows(await loadCatalog({ q: q || undefined, media_type: mediaType ?? undefined }));
+    } catch {
+      // Catalog fetch errors surface as an empty list; settings errors are
+      // surfaced by the first-run gate and settings screen.
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // On mount, on q/mediaType change (SearchBar already debounces), on window
+  // focus, and on a 60s interval while visible (spec §Goals).
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    void refreshRef.current(q, mediaType);
+  }, [q, mediaType, refresh]);
+
+  useEffect(() => {
+    const onFocus = () => void refreshRef.current(q, mediaType);
+    window.addEventListener("focus", onFocus);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void refreshRef.current(q, mediaType);
+    }, 60_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(id);
+    };
+  }, [q, mediaType]);
+
+  const onDownload = useCallback(async (chosen: CatalogRow["row"][]) => {
+    let dir = chosenDirRef.current;
+    if (dir === null) {
+      dir = await openFolderDialog();
+      if (dir === null) return; // user cancelled
+      setChosenDir(dir);
+    }
+    for (const row of chosen) {
+      await enqueueDownload(row, dir);
+    }
+  }, []);
 
   return (
     <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+      <div className="toolbar">
+        <SearchBar onSearch={setQ} />
+        <MediaTypeFilter active={mediaType} onFilter={setMediaType} />
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
+      <div className="catalog">
+        {loading && <p className="muted">Loading…</p>}
+        {!loading && rows.length === 0 && <p className="muted">No files in the catalog yet.</p>}
+        <CatalogList groups={groupAlbums(rows)} onDownload={(r) => void onDownload(r)} chosenDir={chosenDir} />
+      </div>
     </main>
   );
 }
