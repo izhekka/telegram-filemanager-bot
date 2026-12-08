@@ -1,17 +1,12 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+This is the server app of the Telegram Media Archiver monorepo — a [Next.js](https://nextjs.org) [App Router](https://nextjs.org/docs/app) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app). It deploys to Vercel.
 
 ## Getting Started
 
-First, run the development server:
+Run the development server (from the repo root or this folder — pnpm manages the workspace):
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install   # once, from the repo root
 pnpm dev
-# or
-bun dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
@@ -19,6 +14,38 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+
+## Desktop app — build and run locally
+
+The desktop app lives in [`apps/desktop`](../desktop): Tauri 2 + React, with the MTProto engine in Rust. Prerequisites:
+
+- [pnpm](https://pnpm.io) (the workspace manager)
+- [Rust](https://rustup.rs) stable (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)
+- Node.js (any recent LTS — pnpm requires it)
+
+Install, then run in dev mode (hot-reloading webview + `tauri dev` window):
+
+```bash
+# from the repo root
+pnpm install
+pnpm --filter desktop tauri dev
+```
+
+First run: the app opens on a Settings screen. Enter your deployed server's base URL and the `DESKTOP_API_KEY` (shared via the team password manager), press **Test connection**, then **Save** — the engine then connects to Telegram silently and the catalog appears.
+
+Useful commands, all from the repo root:
+
+```bash
+pnpm --filter desktop test              # webview unit tests (vitest)
+pnpm --filter desktop exec vite build   # webview build only
+cd apps/desktop/src-tauri && cargo test # Rust engine tests (no Telegram needed)
+pnpm --filter desktop tauri build       # release build → bundle/
+```
+
+Release artifacts land in `apps/desktop/src-tauri/target/release/bundle/` (`.app` on macOS; `.dmg` may require running the build interactively once so Finder grants the AppleScript prompt). First-launch caveats are in [`docs/runbook.md`](../../docs/runbook.md).
+
+Note: catalog listing and downloads need a deployed server and Telegram credentials — the desktop engine fetches MTProto credentials from `GET /api/config` at launch, so there is nothing to configure in the binary (spec §5.3).
+
 
 ## Learn More
 
