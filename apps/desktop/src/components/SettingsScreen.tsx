@@ -8,9 +8,10 @@ import {
 
 interface Props {
   onConfigured: (view: { configured: boolean; api_base_url: string | null }) => void;
+  onClose?: () => void; // re-entry from the main UI: cancel without saving
 }
 
-export default function SettingsScreen({ onConfigured }: Props) {
+export default function SettingsScreen({ onConfigured, onClose }: Props) {
   const [apiBaseUrl, setApiBaseUrl] = useState("");
   const [bearerKey, setBearerKey] = useState("");
   const [testState, setTestState] = useState<"idle" | "ok" | "fail">("idle");
@@ -80,6 +81,11 @@ export default function SettingsScreen({ onConfigured }: Props) {
         <button onClick={() => void onSave()} disabled={busy}>
           Save
         </button>
+        {onClose && (
+          <button onClick={onClose} disabled={busy}>
+            Close
+          </button>
+        )}
         {saveError && <span className="badge unavail">{saveError}</span>}
       </div>
     </main>

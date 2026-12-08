@@ -55,7 +55,9 @@ impl EventSink for TauriSink {
 
 fn settings_pair(state: &AppState) -> Result<(String, String), String> {
     let guard = state.settings.lock().unwrap();
-    let s = guard.as_ref().ok_or("not configured: open Settings first")?;
+    let s = guard
+        .as_ref()
+        .ok_or("not configured: open Settings first")?;
     Ok((s.api_base_url.clone(), s.bearer_key.clone()))
 }
 
@@ -66,7 +68,10 @@ pub fn save_settings(
     api_base_url: String,
     bearer_key: String,
 ) -> Result<(), String> {
-    let s = Settings { api_base_url, bearer_key };
+    let s = Settings {
+        api_base_url,
+        bearer_key,
+    };
     s.validate().map_err(|e| e.to_string())?;
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     settings::save_settings(&app_data, &s).map_err(|e| e.to_string())?;
@@ -75,10 +80,20 @@ pub fn save_settings(
 }
 
 #[tauri::command]
-pub fn get_settings_view(app: AppHandle, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+pub fn get_settings_view(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let configured = settings::load_settings(&app_data).map_err(|e| e.to_string())?.is_some();
-    let base = state.settings.lock().unwrap().as_ref().map(|s| s.api_base_url.clone());
+    let configured = settings::load_settings(&app_data)
+        .map_err(|e| e.to_string())?
+        .is_some();
+    let base = state
+        .settings
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|s| s.api_base_url.clone());
     // Never echo the bearer key to the webview.
     Ok(json!({ "configured": configured, "api_base_url": base }))
 }
@@ -86,7 +101,11 @@ pub fn get_settings_view(app: AppHandle, state: State<'_, AppState>) -> Result<s
 #[tauri::command]
 pub async fn test_connection(api_base_url: String, bearer_key: String) -> Result<(), String> {
     let client = ArchiveClient::new(&api_base_url, &bearer_key).map_err(|e| e.to_string())?;
-    client.get_config().await.map(|_| ()).map_err(|e| e.to_string())
+    client
+        .get_config()
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -116,14 +135,26 @@ pub async fn load_catalog(
 ) -> Result<Vec<CatalogRow>, String> {
     let (base, key) = settings_pair(&state)?;
     let client = ArchiveClient::new(&base, &key).map_err(|e| e.to_string())?;
-    let res = client.list_files(&params).await.map_err(|e| e.to_string())?;
+    let res = client
+        .list_files(&params)
+        .await
+        .map_err(|e| e.to_string())?;
     // Enrich with local state; never hold the db lock across the await above.
     let db = state.db.lock().unwrap();
     let mut rows = Vec::with_capacity(res.data.len());
     for row in res.data {
-        let downloaded = db.is_downloaded(&row.file_unique_id).unwrap_or(None).is_some();
-        let unavailable = db.is_unavailable(row.chat_id, row.message_id).unwrap_or(false);
-        rows.push(CatalogRow { row, downloaded, unavailable });
+        let downloaded = db
+            .is_downloaded(&row.file_unique_id)
+            .unwrap_or(None)
+            .is_some();
+        let unavailable = db
+            .is_unavailable(row.chat_id, row.message_id)
+            .unwrap_or(false);
+        rows.push(CatalogRow {
+            row,
+            downloaded,
+            unavailable,
+        });
     }
     Ok(rows)
 }

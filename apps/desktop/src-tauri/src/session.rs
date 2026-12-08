@@ -22,6 +22,8 @@ pub enum SessionError {
     Io(#[from] std::io::Error),
     #[error("rpc: {0}")]
     Rpc(String),
+    #[error("session: {0}")]
+    Session(String),
 }
 
 pub fn session_path(app_data: &Path) -> PathBuf {
@@ -142,9 +144,18 @@ pub async fn seed_peer_via_webhook_toggle(
             }
             Ok(Ok(_update)) => {
                 // A message arrived; the session may now know the chat's peer.
-                if let Resolution::Cached(r) = resolver::resolve(&view, chat_id).await {
-                    let _ = re_register_webhook(&http, &api, base_url, cfg).await;
-                    return Ok(r);
+                match resolver::resolve(&view, chat_id).await {
+                    Ok(Resolution::Cached(r)) => {
+                        let _ = re_register_webhook(&http, &api, base_url, cfg).await;
+                        return Ok(r);
+                    }
+                    // Still ambient, or the chat_id itself is invalid: keep
+                    // waiting until the deadline; the webhook is restored there.
+                    Ok(Resolution::Ambient(_)) => {}
+                    Err(e) => {
+                        let _ = re_register_webhook(&http, &api, base_url, cfg).await;
+                        return Err(SessionError::Session(format!("seeding: {e}")));
+                    }
                 }
             }
         }

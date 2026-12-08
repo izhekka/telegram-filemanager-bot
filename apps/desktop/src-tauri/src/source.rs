@@ -68,10 +68,14 @@ fn map_invoke_err(e: InvocationError) -> SourceError {
     SourceError::Transport(text)
 }
 
-async fn resolve_peer(view: &SessionViewAdapter, chat_id: i64) -> grammers_session::types::PeerRef {
+async fn resolve_peer(
+    view: &SessionViewAdapter,
+    chat_id: i64,
+) -> Result<grammers_session::types::PeerRef, SourceError> {
     match resolver::resolve(view, chat_id).await {
-        Resolution::Cached(p) => p,
-        Resolution::Ambient(p) => p,
+        Ok(Resolution::Cached(p)) => Ok(p),
+        Ok(Resolution::Ambient(p)) => Ok(p),
+        Err(e) => Err(SourceError::Transport(e)),
     }
 }
 
@@ -82,7 +86,7 @@ impl DownloadSource for GrammersSource {
         chat_id: i64,
         message_id: i64,
     ) -> Result<Option<SourceInfo>, SourceError> {
-        let peer = resolve_peer(&self.view, chat_id).await;
+        let peer = resolve_peer(&self.view, chat_id).await?;
         let messages = self
             .client
             .get_messages_by_id(peer, &[message_id as i32])
@@ -116,7 +120,13 @@ impl DownloadSource for GrammersSource {
         let client = self.client.clone();
         let view = self.view.clone();
         tokio::spawn(async move {
-            let peer = resolve_peer(&view, chat_id).await;
+            let peer = match resolve_peer(&view, chat_id).await {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    return;
+                }
+            };
             let messages = match client.get_messages_by_id(peer, &[message_id as i32]).await {
                 Ok(m) => m,
                 Err(e) => {

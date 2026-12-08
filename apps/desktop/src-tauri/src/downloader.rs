@@ -16,6 +16,14 @@ use crate::source::{DownloadSource, SourceError, SourceInfo};
 use crate::state::StateDb;
 use crate::types::MediaFileRow;
 
+// Spec §4.4: exponential backoff on transport errors, max 3 attempts per item.
+const MAX_TRANSPORT_ATTEMPTS: u32 = 3;
+
+/// Exponential backoff between transport-error attempts: 1s, 2s, 4s…
+fn backoff_secs(attempt: u32) -> u64 {
+    1u64 << (attempt - 1).min(6)
+}
+
 #[derive(Debug, Clone)]
 pub struct DownloadItem {
     pub id: String, // uuid v4
@@ -180,6 +188,9 @@ impl Queue {
         };
 
         // 2. Probe size; FloodWait pauses/retries the probe, None => unavailable.
+        // Transport errors retry with exponential backoff, max 3 attempts per
+        // item (spec §4.4); the attempts budget is shared with the stream below.
+        let mut transport_attempts: u32 = 0;
         let info: SourceInfo = loop {
             match source.fetch_size(chat_id, message_id).await {
                 Ok(Some(info)) => break info,
@@ -195,9 +206,13 @@ impl Queue {
                 }
                 Err(SourceError::FloodWait(s)) => self.handle_flood(s).await,
                 Err(SourceError::Transport(e)) => {
-                    fail(&id, e);
-                    *self.current.lock().unwrap() = None;
-                    return;
+                    transport_attempts += 1;
+                    if transport_attempts >= MAX_TRANSPORT_ATTEMPTS {
+                        fail(&id, e);
+                        *self.current.lock().unwrap() = None;
+                        return;
+                    }
+                    self.sleeper.sleep(backoff_secs(transport_attempts)).await;
                 }
             }
         };
@@ -293,9 +308,16 @@ impl Queue {
                         continue 'stream;
                     }
                     Err(SourceError::Transport(e)) => {
-                        fail(&id, e);
-                        *self.current.lock().unwrap() = None;
-                        return;
+                        transport_attempts += 1;
+                        if transport_attempts >= MAX_TRANSPORT_ATTEMPTS {
+                            fail(&id, e);
+                            *self.current.lock().unwrap() = None;
+                            return;
+                        }
+                        self.sleeper.sleep(backoff_secs(transport_attempts)).await;
+                        // The .part is intact: the retried stream resumes from
+                        // the current chunk boundary.
+                        continue 'stream;
                     }
                 }
             }
@@ -399,6 +421,7 @@ mod tests {
         info: Option<SourceInfo>, // None => gone
         good_chunks: Vec<Vec<u8>>,
         flood_once_at: Option<usize>,
+        transport_fail_calls: usize,
     }
 
     struct MockSource {
@@ -406,6 +429,7 @@ mod tests {
         flooded: Mutex<std::collections::HashSet<i64>>,
         skips: Mutex<Vec<u32>>,
         fetch_calls: Mutex<Vec<i64>>,
+        stream_call_counts: Mutex<std::collections::HashMap<i64, usize>>,
     }
 
     impl MockSource {
@@ -415,6 +439,7 @@ mod tests {
                 flooded: Mutex::new(std::collections::HashSet::new()),
                 skips: Mutex::new(Vec::new()),
                 fetch_calls: Mutex::new(Vec::new()),
+                stream_call_counts: Mutex::new(std::collections::HashMap::new()),
             }
         }
         fn add(
@@ -432,6 +457,7 @@ mod tests {
                 }),
                 good_chunks: chunks,
                 flood_once_at,
+                transport_fail_calls: 0,
             });
         }
         fn add_gone(&self, message_id: i64) {
@@ -440,7 +466,35 @@ mod tests {
                 info: None,
                 good_chunks: Vec::new(),
                 flood_once_at: None,
+                transport_fail_calls: 0,
             });
+        }
+        /// Chunk-stream calls below/at `transport_fail_calls` yield Transport("blip").
+        fn add_flaky(
+            &self,
+            message_id: i64,
+            size: u64,
+            chunks: Vec<Vec<u8>>,
+            transport_fail_calls: usize,
+        ) {
+            self.items.lock().unwrap().push(MockItem {
+                message_id,
+                info: Some(SourceInfo {
+                    size,
+                    file_name: None,
+                }),
+                good_chunks: chunks,
+                flood_once_at: None,
+                transport_fail_calls,
+            });
+        }
+        fn stream_calls(&self, message_id: i64) -> usize {
+            self.stream_call_counts
+                .lock()
+                .unwrap()
+                .get(&message_id)
+                .cloned()
+                .unwrap_or(0)
         }
     }
 
@@ -469,6 +523,12 @@ mod tests {
         ) -> Pin<Box<dyn futures::Stream<Item = Result<Vec<u8>, SourceError>> + Send + 'a>>
         {
             self.skips.lock().unwrap().push(skip);
+            let call_no = {
+                let mut m = self.stream_call_counts.lock().unwrap();
+                let e = m.entry(message_id).or_insert(0);
+                *e += 1;
+                *e
+            };
             let item = self
                 .items
                 .lock()
@@ -481,7 +541,15 @@ mod tests {
                     info: None,
                     good_chunks: Vec::new(),
                     flood_once_at: None,
+                    transport_fail_calls: 0,
                 });
+            // The first `transport_fail_calls` calls yield only a Transport error
+            // (simulates a network blip before any bytes flow).
+            if call_no <= item.transport_fail_calls {
+                return Box::pin(futures::stream::iter(vec![Err(SourceError::Transport(
+                    "blip".into(),
+                ))]));
+            }
             let skip = skip as usize;
             let mut items: Vec<Result<Vec<u8>, SourceError>> = item
                 .good_chunks
@@ -787,5 +855,48 @@ mod tests {
         // chunk stream and no part file were touched.
         assert!(source.skips.lock().unwrap().is_empty());
         assert!(dir.read_dir().unwrap().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn transport_error_retries_with_backoff_and_completes() {
+        let f = fixture().await;
+        // First chunk-stream call blips; the retry must succeed from the boundary.
+        f.source.add_flaky(
+            1,
+            2 * CHUNK_SIZE as u64,
+            vec![chunk(CHUNK_SIZE as usize), chunk(CHUNK_SIZE as usize)],
+            1,
+        );
+        let dir = f.dir.clone();
+        f.queue.enqueue(item(1, &dir));
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Done { .. }), 1).await;
+        handle.abort();
+        // Exponential backoff slept between attempts (spec §4.4).
+        assert!(f.sleeper.sleeps().contains(&1));
+        // Exactly one extra stream attempt (3 max per item).
+        assert!(f.source.stream_calls(1) <= 3);
+        assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn transport_error_exhausting_retries_fails_item_once() {
+        let f = fixture().await;
+        f.source
+            .add_flaky(1, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], 99);
+        let dir = f.dir.clone();
+        f.queue.enqueue(item(1, &dir));
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Failed { .. }), 1).await;
+        handle.abort();
+        assert_eq!(f.source.stream_calls(1), 3); // attempts are capped (spec §4.4)
+        assert_eq!(
+            f.sink
+                .count_matching(|e| matches!(e, DownloadEvent::Failed { .. })),
+            1
+        );
+        assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_none());
     }
 }

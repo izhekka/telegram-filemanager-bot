@@ -22,7 +22,9 @@ pub fn run() {
                 crate::state::StateDb::open(&crate::state::db_path(&app_data))
                     .map_err(|e| format!("state db: {e}"))?,
             ));
-            let sink = std::sync::Arc::new(crate::commands::TauriSink { app: app.handle().clone() });
+            let sink = std::sync::Arc::new(crate::commands::TauriSink {
+                app: app.handle().clone(),
+            });
             let queue = std::sync::Arc::new(crate::downloader::Queue::new(
                 db.clone(),
                 std::sync::Arc::new(TokioSleeper),
@@ -32,7 +34,11 @@ pub fn run() {
             let q = queue.clone();
             tauri::async_runtime::spawn(async move { q.run().await });
             app.manage(crate::commands::AppState {
-                settings: std::sync::Mutex::new(None),
+                // Reload persisted settings so a restart keeps the app usable
+                // (load failure leaves None => first-run gate, never a crash).
+                settings: std::sync::Mutex::new(
+                    crate::settings::load_settings(&app_data).unwrap_or(None),
+                ),
                 db,
                 queue,
                 engine: tokio::sync::Mutex::new(None),
