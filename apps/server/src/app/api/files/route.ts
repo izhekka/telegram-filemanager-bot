@@ -50,6 +50,7 @@ export async function GET(req: Request): Promise<Response> {
   if (limit === null || offset === null) {
     return badRequest("limit and offset must be non-negative integers");
   }
+  if (limit === 0) return badRequest("limit must be a positive integer");
   const clampedLimit = Math.min(limit, 100);
 
   const qRaw = params.get("q");
@@ -74,9 +75,16 @@ export async function GET(req: Request): Promise<Response> {
     );
   }
 
-  const body = FilesResponseSchema.parse({
+  const parsed = FilesResponseSchema.safeParse({
     data: data ?? [],
     pagination: { total: count ?? 0, limit: clampedLimit, offset },
   });
-  return Response.json(body);
+  // Rows come from our own constrained inserts; a parse failure is a server fault.
+  if (!parsed.success) {
+    return Response.json(
+      { error: { code: "internal", message: "Catalog unavailable" } },
+      { status: 500 },
+    );
+  }
+  return Response.json(parsed.data);
 }

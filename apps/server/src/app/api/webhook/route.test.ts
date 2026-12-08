@@ -89,3 +89,10 @@ test("invalid JSON body still 200s", async () => {
   expect(res.status).toBe(200);
   expect(mocks.upsert).not.toHaveBeenCalled();
 });
+
+test("upsert error is logged, response still 200", async () => {
+  mocks.upsert.mockResolvedValue({ error: new Error("boom") });
+  const res = await post(videoUpdate);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ok: true });
+});

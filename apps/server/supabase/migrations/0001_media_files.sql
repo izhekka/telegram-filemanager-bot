@@ -28,22 +28,34 @@ create table if not exists public.media_files (
 -- Deny-by-default: no policies created for any role.
 alter table public.media_files enable row level security;
 
+-- Keep updated_at authoritative: bump on every update (e.g. caption edits).
+create or replace function set_updated_at() returns trigger as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$ language plpgsql;
+
+create trigger media_files_set_updated_at
+  before update on public.media_files
+  for each row execute function set_updated_at();
+
 -- Listing & pagination: newest first per chat
-create index media_files_sort_idx
+create index if not exists media_files_sort_idx
   on public.media_files (chat_id, message_date desc, message_id desc);
 
 -- media_type filter + recency sort
-create index media_files_media_type_idx
+create index if not exists media_files_media_type_idx
   on public.media_files (media_type, message_date desc);
 
 -- Substring search on filename and caption (ilike '%q%')
-create index media_files_file_name_trgm
+create index if not exists media_files_file_name_trgm
   on public.media_files using gin (file_name gin_trgm_ops);
-create index media_files_caption_trgm
+create index if not exists media_files_caption_trgm
   on public.media_files using gin (caption gin_trgm_ops);
 
 -- Album grouping
-create index media_files_media_group_idx
+create index if not exists media_files_media_group_idx
   on public.media_files (media_group_id)
   where media_group_id is not null;
 

@@ -27,11 +27,23 @@ export async function GET(req: Request): Promise<Response> {
     );
   }
 
-  const body = ConfigResponseSchema.parse({
+  const parsed = ConfigResponseSchema.safeParse({
     api_id: Number(apiId),
     api_hash: apiHash,
     bot_token: botToken,
     webhook_secret: webhookSecret,
   });
-  return Response.json(body);
+  // Non-numeric TELEGRAM_API_ID etc. still gets the error envelope.
+  if (!parsed.success) {
+    return Response.json(
+      {
+        error: {
+          code: "config_missing",
+          message: "Server Telegram credentials are invalid (check api_id)",
+        },
+      },
+      { status: 500 },
+    );
+  }
+  return Response.json(parsed.data);
 }
