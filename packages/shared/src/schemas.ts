@@ -55,6 +55,8 @@ export const MediaFileRowSchema = z.object({
 
 export type MediaFileRow = z.infer<typeof MediaFileRowSchema>;
 
+export type MediaFileInsert = z.infer<typeof MediaFileInsertSchema>;
+
 export const FilesResponseSchema = z.object({
   data: z.array(MediaFileRowSchema),
   pagination: z.object({
@@ -63,6 +65,8 @@ export const FilesResponseSchema = z.object({
     offset: z.number(),
   }),
 });
+
+export type FilesResponse = z.infer<typeof FilesResponseSchema>;
 
 export const ErrorResponseSchema = z.object({
   error: z.object({
@@ -77,3 +81,5 @@ export const ConfigResponseSchema = z.object({
   bot_token: z.string(),
   webhook_secret: z.string(),
 });
+
+export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
