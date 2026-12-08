@@ -1,40 +1,30 @@
-import { createHash, timingSafeEqual } from "crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
+/** Timing-safe equality via sha256 digests (equal length for timingSafeEqual). */
+function safeEqual(candidate: string, expected: string): boolean {
+  if (expected.length === 0) return false; // unset expected secret => never accept
+  const hc = createHash("sha256").update(candidate, "utf8").digest();
+  const he = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(hc, he);
 }
 
-function timingSafeStringEqual(actual: string, expected: string): boolean {
-  if (expected === "") return false;
-  const actualDigest = Buffer.from(sha256Hex(actual), "hex");
-  const expectedDigest = Buffer.from(sha256Hex(expected), "hex");
-  return timingSafeEqual(actualDigest, expectedDigest);
+export function verifyTelegramSecret(header: string | null, expected: string): boolean {
+  return header !== null && safeEqual(header, expected);
 }
 
-export function verifyTelegramSecret(
-  header: string | null,
-  expected: string,
-): boolean {
+export function verifyBearerToken(header: string | null, expected: string): boolean {
   if (header === null) return false;
-  return timingSafeStringEqual(header, expected);
+  const candidate = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header;
+  return safeEqual(candidate, expected);
 }
 
-export function verifyBearerToken(
-  header: string | null,
-  expected: string,
-): boolean {
-  if (header === null) return false;
-  if (!header.startsWith("Bearer ")) return false;
-  return timingSafeStringEqual(header.slice("Bearer ".length), expected);
-}
-
+/** Comma-separated chat ids -> Set<number>. Unset/empty -> empty set (ingest nothing). */
 export function parseTeamChatIds(raw: string | undefined): Set<number> {
-  const chatIds = new Set<number>();
-  if (raw === undefined || raw === "") return chatIds;
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim();
-    if (!/^-?\d+$/.test(trimmed)) continue;
-    chatIds.add(Number(trimmed));
-  }
-  return chatIds;
+  if (!raw) return new Set();
+  const ids = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => /^-?\d+$/.test(part))
+    .map((part) => Number(part));
+  return new Set(ids);
 }

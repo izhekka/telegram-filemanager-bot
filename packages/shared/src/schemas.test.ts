@@ -1,5 +1,9 @@
-// src/schemas.test.ts
-import { MEDIA_TYPES, MediaFileRowSchema, MediaFileInsertSchema, ConfigResponseSchema } from "./schemas";
+import {
+  MEDIA_TYPES,
+  MediaFileRowSchema,
+  MediaFileInsertSchema,
+  ConfigResponseSchema,
+} from "./schemas";
 
 const row = {
   id: "0a1b2c3d-0000-4000-8000-000000000000",
@@ -21,8 +25,14 @@ const row = {
 
 test("MEDIA_TYPES pins the spec's eight values", () => {
   expect([...MEDIA_TYPES]).toEqual([
-    "photo", "document", "video", "audio", "voice",
-    "video_note", "animation", "sticker",
+    "photo",
+    "document",
+    "video",
+    "audio",
+    "voice",
+    "video_note",
+    "animation",
+    "sticker",
   ]);
 });
 
@@ -34,14 +44,20 @@ test("MediaFileRowSchema rejects unknown media_type", () => {
   expect(MediaFileRowSchema.safeParse({ ...row, media_type: "blob" }).success).toBe(false);
 });
 
-test("MediaFileInsertSchema is the row minus id/created_at/updated_at", () => {
+test("MediaFileInsertSchema is the strict row minus id/created_at/updated_at", () => {
   const { id, created_at, updated_at, ...insert } = row;
   expect(MediaFileInsertSchema.safeParse(insert).success).toBe(true);
+  // The full row must fail: strict() rejects the extra keys.
   expect(MediaFileInsertSchema.safeParse(row).success).toBe(false);
 });
 
 test("ConfigResponseSchema includes webhook_secret", () => {
-  expect(ConfigResponseSchema.safeParse({
-    api_id: 123456, api_hash: "a".repeat(32), bot_token: "1:abc", webhook_secret: "s".repeat(32),
-  }).success).toBe(true);
+  expect(
+    ConfigResponseSchema.safeParse({
+      api_id: 123456,
+      api_hash: "a".repeat(32),
+      bot_token: "1:abc",
+      webhook_secret: "s".repeat(32),
+    }).success,
+  ).toBe(true);
 });

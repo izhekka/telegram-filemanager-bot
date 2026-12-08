@@ -1,46 +1,43 @@
-// src/lib/telegram.ts — pure extraction of a raw Telegram update into a MediaFileInsert.
-// No I/O and no bot framework: the webhook receives raw JSON, so the Update shape is
-// narrowed locally. This file pins the whole ingest contract in one place.
+import type { MediaFileInsert } from "@tgarchive/shared";
 
-import type { MediaFileInsert, MediaType } from "@tgarchive/shared";
-
-interface PhotoSize {
-  file_unique_id: string;
-  width: number;
-  height: number;
+type TgUser = { id: number; first_name?: string; last_name?: string };
+type TgChat = { id: number };
+type TgFile = {
+  file_id?: string;
+  file_unique_id?: string;
   file_size?: number;
-}
-
-interface MediaObject {
-  file_unique_id: string;
   file_name?: string;
   mime_type?: string;
-  file_size?: number;
   is_animated?: boolean;
-}
-
-interface FromUser {
-  id: number;
-  first_name?: string;
-  last_name?: string;
-}
-
-type MediaPayload = { [K in MediaType]?: MediaObject[] | MediaObject };
-
-interface MessageLike {
-  message_id?: number;
-  date?: number;
-  chat?: { id?: number };
-  from?: FromUser;
-  media_group_id?: string;
+  is_video?: boolean;
+};
+type TgPhotoSize = TgFile & { width: number; height: number };
+type TgMessage = {
+  message_id: number;
+  from?: TgUser;
+  chat: TgChat;
+  date: number;
   caption?: string;
-}
+  media_group_id?: string;
+  photo?: TgPhotoSize[];
+  document?: TgFile;
+  video?: TgFile;
+  audio?: TgFile;
+  voice?: TgFile;
+  video_note?: TgFile;
+  animation?: TgFile;
+  sticker?: TgFile;
+};
+type TgUpdate = {
+  update_id?: number;
+  message?: TgMessage;
+  edited_message?: TgMessage;
+  channel_post?: TgMessage;
+  edited_channel_post?: TgMessage;
+};
 
-type UpdateLike = Record<string, unknown>;
-
-const MESSAGE_KEYS = ["message", "edited_message", "channel_post", "edited_channel_post"] as const;
-
-const MEDIA_FIELDS = [
+// Priority order doubles as the media_type value.
+const MEDIA_KEYS = [
   "photo",
   "document",
   "video",
@@ -50,104 +47,97 @@ const MEDIA_FIELDS = [
   "animation",
   "sticker",
 ] as const;
-
-interface DerivedMeta {
-  file_name: (fid: string, obj: MediaObject) => string;
-  mime_type: (obj: MediaObject) => string;
-}
-
-const DERIVED_META: Record<MediaType, DerivedMeta> = {
-  photo: {
-    file_name: (fid) => `photo_${fid}.jpg`,
-    mime_type: () => "image/jpeg",
-  },
-  document: {
-    file_name: (fid) => `document_${fid}`,
-    mime_type: () => "application/octet-stream",
-  },
-  video: {
-    file_name: (fid) => `video_${fid}.mp4`,
-    mime_type: () => "video/mp4",
-  },
-  audio: {
-    file_name: (fid) => `audio_${fid}`,
-    mime_type: () => "audio/mpeg",
-  },
-  voice: {
-    file_name: (fid) => `voice_${fid}.ogg`,
-    mime_type: () => "audio/ogg",
-  },
-  video_note: {
-    file_name: (fid) => `video_note_${fid}.mp4`,
-    mime_type: () => "video/mp4",
-  },
-  animation: {
-    file_name: (fid) => `animation_${fid}.mp4`,
-    mime_type: () => "video/mp4",
-  },
-  sticker: {
-    file_name: (fid, obj) => `sticker_${fid}.${obj.is_animated ? "tgs" : "webp"}`,
-    mime_type: (obj) => (obj.is_animated ? "application/x-tgsticker" : "image/webp"),
-  },
-};
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
-}
-
-// Bot API never sends more than one media field per message; photo → document → … wins.
-function pickMedia(m: Record<string, unknown>): { type: MediaType; obj: MediaObject } | null {
-  for (const field of MEDIA_FIELDS) {
-    const raw = m[field];
-    if (raw === undefined || raw === null) continue;
-    if (field === "photo") {
-      const sizes = raw as PhotoSize[];
-      const largest = [...sizes].sort(
-        (a, b) => b.width * b.height - a.width * a.height,
-      )[0];
-      if (!largest) continue;
-      return { type: "photo", obj: largest };
-    }
-    return { type: field, obj: raw as MediaObject };
-  }
-  return null;
-}
+type MediaKey = (typeof MEDIA_KEYS)[number];
 
 export function extractMediaFile(update: unknown): MediaFileInsert | null {
-  const u = asRecord(update);
-  if (!u) return null;
+  const u = update as TgUpdate;
+  const msg = u.message ?? u.edited_message ?? u.channel_post ?? u.edited_channel_post;
+  if (!msg) return null;
 
-  for (const key of MESSAGE_KEYS) {
-    const message = asRecord(u[key]);
-    if (!message) continue;
+  const mediaKey = MEDIA_KEYS.find((key) => msg[key] !== undefined);
+  if (!mediaKey) return null;
 
-    // First present message kind wins, even when it carries no media.
-    const picked = pickMedia(message);
-    if (!picked) return null;
-    const { type, obj } = picked;
-    const fid = obj.file_unique_id;
-    const meta = DERIVED_META[type];
+  const fileUnique = fileUniqueIdFor(msg, mediaKey);
+  if (!fileUnique) return null;
 
-    const from = asRecord(message.from) as FromUser | null;
-    const senderName = from
-      ? [from.first_name, from.last_name].filter(Boolean).join(" ") || null
-      : null;
+  const { fileName, mimeType } = deriveNames(msg, mediaKey, fileUnique);
 
+  return {
+    chat_id: msg.chat.id,
+    message_id: msg.message_id,
+    media_type: mediaKey,
+    file_unique_id: fileUnique,
+    file_name: fileName,
+    mime_type: mimeType,
+    file_size: fileSizeFor(msg, mediaKey),
+    media_group_id: msg.media_group_id ?? null,
+    sender_user_id: msg.from?.id ?? null,
+    sender_name: senderName(msg.from),
+    caption: msg.caption ?? null,
+    message_date: new Date(msg.date * 1000).toISOString(),
+  };
+}
+
+function largestPhoto(photos: TgPhotoSize[]): TgPhotoSize {
+  return photos.reduce((best, p) =>
+    p.width * p.height > best.width * best.height ? p : best,
+  );
+}
+
+function fileUniqueIdFor(msg: TgMessage, key: MediaKey): string | null {
+  if (key === "photo") {
+    const photos = msg.photo ?? [];
+    if (photos.length === 0) return null;
+    return largestPhoto(photos).file_unique_id ?? null;
+  }
+  const media = msg[key] as TgFile | undefined;
+  return media?.file_unique_id ?? null;
+}
+
+function fileSizeFor(msg: TgMessage, key: MediaKey): number | null {
+  if (key === "photo") {
+    const photos = msg.photo ?? [];
+    if (photos.length === 0) return null;
+    return largestPhoto(photos).file_size ?? null;
+  }
+  const media = msg[key] as TgFile | undefined;
+  return media?.file_size ?? null;
+}
+
+// Derivation table (spec §2): fallbacks only when Telegram omits the field.
+function deriveNames(
+  msg: TgMessage,
+  key: MediaKey,
+  uid: string,
+): { fileName: string | null; mimeType: string | null } {
+  const media = msg[key] as TgFile | undefined;
+  const raw = media?.file_name ?? null;
+  const mime = media?.mime_type ?? null;
+
+  if (key === "photo") {
+    return { fileName: raw ?? `photo_${uid}.jpg`, mimeType: mime ?? "image/jpeg" };
+  }
+  if (key === "sticker") {
+    const animated = Boolean(media?.is_animated || media?.is_video);
     return {
-      chat_id: (asRecord(message.chat)?.id ?? 0) as number,
-      message_id: (message.message_id ?? 0) as number,
-      media_type: type,
-      file_unique_id: fid,
-      file_name: obj.file_name ?? meta.file_name(fid, obj),
-      mime_type: obj.mime_type ?? meta.mime_type(obj),
-      file_size: typeof obj.file_size === "number" ? obj.file_size : null,
-      media_group_id: (message.media_group_id as string | undefined) ?? null,
-      sender_user_id: from ? from.id : null,
-      sender_name: senderName,
-      caption: (message.caption as string | undefined) ?? null,
-      message_date: new Date((message.date as number) * 1000).toISOString(),
+      fileName: raw ?? `sticker_${uid}${animated ? ".tgs" : ".webp"}`,
+      mimeType: mime ?? (animated ? "application/x-tgsticker" : "image/webp"),
     };
   }
+  const fallbacks: Record<Exclude<MediaKey, "photo" | "sticker">, [string, string]> = {
+    document: [`document_${uid}`, "application/octet-stream"],
+    video: [`video_${uid}.mp4`, "video/mp4"],
+    audio: [`audio_${uid}`, "audio/mpeg"],
+    voice: [`voice_${uid}.ogg`, "audio/ogg"],
+    video_note: [`video_note_${uid}.mp4`, "video/mp4"],
+    animation: [`animation_${uid}.mp4`, "video/mp4"],
+  };
+  const [fallbackName, fallbackMime] = fallbacks[key as Exclude<MediaKey, "photo" | "sticker">];
+  return { fileName: raw ?? fallbackName, mimeType: mime ?? fallbackMime };
+}
 
-  return null;
+function senderName(from: TgUser | undefined): string | null {
+  if (!from) return null;
+  const name = [from.first_name, from.last_name].filter(Boolean).join(" ").trim();
+  return name.length > 0 ? name : null;
 }
