@@ -55,3 +55,80 @@ stale grammers session dies with the rotated token; the local
 `settings.json`/`state.sqlite` on the lost laptop contain nothing usable after
 rotation (the bearer key no longer passes). File bytes on that machine were
 only the files that member had already downloaded.
+
+---
+
+# Server Bot — First Deploy (plan Task 9)
+
+One-time setup for the Vercel server (`apps/server`). Prerequisites: a
+BotFather bot with **Group Privacy off**, `api_id`/`api_hash` from
+my.telegram.org, and a test group with the bot added.
+
+## 1. Apply the database migration
+
+Supabase dashboard → SQL Editor → paste, in this order:
+
+1. `drop trigger if exists media_files_set_updated_at on public.media_files;`
+2. the full contents of `apps/server/supabase/migrations/0001_media_files.sql`
+
+(The drop line makes the paste re-runnable — `create trigger` alone errors on
+a second run and aborts the rest of the script.)
+
+Verify: `media_files` table + 6 indexes exist; RLS enabled with **zero**
+policies (Database → Tables → media_files → RLS on, no policies listed).
+
+## 2. Deploy to Vercel
+
+Import the repo; set **Root Directory = `apps/server`**; add the eight env
+vars (names from `apps/server/.env.example`):
+
+| Var | Value source |
+|---|---|
+| `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → service_role key (**server-only, never client/git/chat**) |
+| `TELEGRAM_WEBHOOK_SECRET` | random ≥32 chars — you generate it; also needed in step 3 |
+| `TEAM_CHAT_IDS` | the test group's chat id (negative, e.g. `-100…`); comma-separate for several chats; unset = ingest nothing |
+| `DESKTOP_API_KEY` | `pnpm new-api-key` output |
+| `TELEGRAM_API_ID` | my.telegram.org → API development tools |
+| `TELEGRAM_API_HASH` | my.telegram.org → API development tools |
+| `TELEGRAM_BOT_TOKEN` | BotFather `/token` |
+
+Verify: `https://<app>.vercel.app/api/files` without auth → `401` with the
+`unauthorized` envelope.
+
+## 3. Register the webhook (from the repo root)
+
+1. Create `.env` (copy root `.env.example`): `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_WEBHOOK_SECRET` (same value as Vercel), `PUBLIC_BASE_URL`
+   (the `https://<app>.vercel.app` URL).
+2. `pnpm set-webhook --dry-run` → review the payload (`secret_token` shown as `***`).
+3. `pnpm set-webhook`.
+4. Verify: `curl https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo`.
+   If you changed Group Privacy **after** adding the bot to the group,
+   remove and re-add the bot first — privacy changes don't apply retroactively.
+
+## 4. Live smoke test
+
+In the test group send: a photo, a >50 MB video, a two-photo album. Check in
+Supabase (`media_files`): 4 rows; photo has derived `photo_<uid>.jpg` /
+`image/jpeg` and the largest size; album rows share `media_group_id`;
+`sender_name` populated.
+
+API smoke:
+
+```bash
+curl -s -H "Authorization: Bearer $DESKTOP_API_KEY" \
+  "https://<app>.vercel.app/api/files?limit=10&media_type=video"
+```
+
+→ 200 with correct `pagination.total`; a bad `media_type` → 400
+`invalid_query`; `q=<substring>` searches file names and captions.
+
+## Troubleshooting
+
+- **No rows after posting media**: check `getWebhookInfo`
+  (`last_error_message`), then `TEAM_CHAT_IDS` — the group id must match
+  exactly (it's negative for supergroups). Unset/typo = fail closed, ingest
+  nothing.
+- **401 on the webhook from Telegram**: `TELEGRAM_WEBHOOK_SECRET` differs
+  between Vercel and the registered webhook — re-run step 3.
