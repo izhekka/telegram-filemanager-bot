@@ -2,6 +2,7 @@
 mod api;
 mod dl_utils;
 mod resolver;
+mod session;
 mod settings;
 mod state;
 mod types;

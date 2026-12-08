@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use grammers_session::types::{PeerId, PeerKind, PeerRef};
+use grammers_session::types::{PeerId, PeerRef};
 
 /// Bot API chat_id -> MTProto PeerId (spec §4.2 / Global Constraints).
 ///
@@ -32,6 +32,7 @@ pub async fn resolve(view: &dyn SessionView, chat_id: i64) -> Resolution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use grammers_session::types::PeerKind;
 
     struct FakeView {
         hit: bool,

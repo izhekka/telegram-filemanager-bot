@@ -1,0 +1,179 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use grammers_client::sender::UpdatesConfiguration;
+use grammers_client::session::storages::SqliteSession;
+use grammers_client::{Client, SenderPool};
+use grammers_session::Session as _;
+use grammers_session::types::{PeerId, PeerRef};
+use grammers_session::updates::UpdatesLike;
+use tokio::sync::mpsc;
+
+use crate::resolver::{self, Resolution, SessionView};
+use crate::types::TgConfig;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("session auth failed: {0}")]
+    Auth(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("rpc: {0}")]
+    Rpc(String),
+}
+
+pub fn session_path(app_data: &Path) -> PathBuf {
+    app_data.join("session.sqlite")
+}
+
+/// Open the persisted session; a corrupt/unreadable file is deleted and reopened
+/// fresh (silent re-auth on next launch — spec §4.3).
+pub async fn open_or_create(path: &Path) -> Result<Arc<SqliteSession>, SessionError> {
+    if path.exists() {
+        match SqliteSession::open(path).await {
+            Ok(session) => return Ok(Arc::new(session)),
+            Err(_) => std::fs::remove_file(path)?, // corrupt: silent re-auth (spec §4.3)
+        }
+    }
+    SqliteSession::open(path)
+        .await
+        .map(Arc::new)
+        .map_err(|e| SessionError::Auth(format!("open session: {e}")))
+}
+
+/// The connected engine: the client plus the updates channel from the runner.
+pub struct Engine {
+    pub client: Client,
+    pub updates: mpsc::Receiver<UpdatesLike>,
+}
+
+/// Boot the sender pool, spawn its runner, sign in as the bot.
+pub async fn connect(
+    api_id: i64,
+    api_hash: &str,
+    bot_token: &str,
+    session: Arc<SqliteSession>,
+) -> Result<Engine, SessionError> {
+    let pool = SenderPool::new(session, api_id as i32);
+    let SenderPool {
+        runner,
+        updates,
+        handle,
+    } = pool;
+    tokio::spawn(runner.run());
+    let client = Client::new(handle);
+
+    if !client
+        .is_authorized()
+        .await
+        .map_err(|e| SessionError::Rpc(e.to_string()))?
+    {
+        client
+            .bot_sign_in(bot_token, api_hash)
+            .await
+            .map_err(|e| SessionError::Auth(e.to_string()))?;
+    }
+
+    Ok(Engine { client, updates })
+}
+
+pub struct SessionViewAdapter(pub Arc<SqliteSession>);
+
+#[async_trait]
+impl SessionView for SessionViewAdapter {
+    async fn peer_ref(&self, id: PeerId) -> Option<PeerRef> {
+        // The session's lookup: a Result<Option<PeerRef>> flattened to Option.
+        self.0.peer_ref(id).await.ok().flatten()
+    }
+}
+
+/// Spec §4.2 scripted seeding fallback: with the webhook deleted, the MTProto
+/// session is the only update consumer; wait for one message from the target
+/// chat, then re-register the webhook (never leave it deleted). The session
+/// should learn the peer from the received updates so steady-state resolution
+/// takes the cached path. Live-verified in Task 15.
+pub async fn seed_peer_via_webhook_toggle(
+    cfg: &TgConfig,
+    base_url: &str,
+    session: Arc<SqliteSession>,
+    chat_id: i64,
+    client: Client,
+    updates: mpsc::Receiver<UpdatesLike>,
+) -> Result<PeerRef, SessionError> {
+    let http = reqwest::Client::new();
+    let api = format!("https://api.telegram.org/bot{}", cfg.bot_token);
+
+    // Webhook down: the MTProto session becomes the only update consumer.
+    let res = http
+        .post(format!("{api}/deleteWebhook"))
+        .json(&serde_json::json!({ "drop_pending_updates": false }))
+        .send()
+        .await
+        .map_err(|e| SessionError::Rpc(format!("deleteWebhook: {e}")))?;
+    if !res.status().is_success() {
+        return Err(SessionError::Rpc(format!(
+            "deleteWebhook: {}",
+            res.status()
+        )));
+    }
+
+    let mut stream = client
+        .stream_updates(updates, UpdatesConfiguration::default())
+        .await
+        .map_err(|e| SessionError::Rpc(e.to_string()))?;
+    let view = SessionViewAdapter(Arc::clone(&session));
+    let deadline = Instant::now() + Duration::from_secs(60);
+
+    loop {
+        match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), stream.next()).await
+        {
+            Err(_) => {
+                // Re-register the webhook even on failure — never leave it deleted.
+                let _ = re_register_webhook(&http, &api, base_url, cfg).await;
+                return Err(SessionError::Auth(
+                    "seeding timed out waiting for a message".into(),
+                ));
+            }
+            Ok(Err(e)) => {
+                let _ = re_register_webhook(&http, &api, base_url, cfg).await;
+                return Err(SessionError::Rpc(format!("updates stream: {e}")));
+            }
+            Ok(Ok(_update)) => {
+                // A message arrived; the session may now know the chat's peer.
+                if let Resolution::Cached(r) = resolver::resolve(&view, chat_id).await {
+                    let _ = re_register_webhook(&http, &api, base_url, cfg).await;
+                    return Ok(r);
+                }
+            }
+        }
+    }
+}
+
+/// Restore the production webhook exactly as the server plan's
+/// `buildSetWebhookPayload` pins it (spec §5.2).
+async fn re_register_webhook(
+    http: &reqwest::Client,
+    api: &str,
+    base_url: &str,
+    cfg: &TgConfig,
+) -> Result<(), SessionError> {
+    let payload = serde_json::json!({
+        "url": format!("{}/api/webhook", base_url.trim_end_matches('/')),
+        "secret_token": cfg.webhook_secret,
+        "allowed_updates": ["message", "edited_message", "channel_post", "edited_channel_post"],
+        "drop_pending_updates": false,
+        "max_connections": 40,
+    });
+    let res = http
+        .post(format!("{api}/setWebhook"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| SessionError::Rpc(format!("setWebhook: {e}")))?;
+    if !res.status().is_success() {
+        return Err(SessionError::Rpc(format!("setWebhook: {}", res.status())));
+    }
+    Ok(())
+}
