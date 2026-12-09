@@ -5,7 +5,7 @@ import QueuePanel from "./QueuePanel";
 import { listen } from "@tauri-apps/api/event";
 import * as tauri from "../lib/tauri";
 
-type Handler = (e: { payload: unknown }) => void;
+type Handler = (e: unknown) => void;
 const handlers = new Map<string, Handler>();
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("../lib/tauri", () => ({
@@ -18,9 +18,9 @@ const flushSubs = () => act(async () => undefined);
 beforeEach(async () => {
   vi.clearAllMocks();
   handlers.clear();
-  vi.mocked(listen).mockImplementation(async (event: string, cb: Handler) => {
-    handlers.set(event, cb);
-    return vi.fn();
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    handlers.set(event, handler);
+    return () => undefined;
   });
 });
 const renderPanel = () =>
