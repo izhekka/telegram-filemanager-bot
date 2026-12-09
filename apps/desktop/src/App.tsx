@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import "./App.css";
+import { Settings as SettingsIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import CatalogList from "./components/CatalogList";
 import FirstRunGate from "./components/FirstRunGate";
 import MediaTypeFilter from "./components/MediaTypeFilter";
@@ -86,19 +87,21 @@ function Main() {
   }
 
   return (
-    <main className="container">
-      <div className="toolbar">
+    <main className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
+      <div className="flex flex-wrap items-center gap-2">
         <SearchBar onSearch={setQ} />
         <MediaTypeFilter active={mediaType} onFilter={setMediaType} />
-        <button className="chip" onClick={() => setShowSettings(true)}>
-          ⚙ Settings
-        </button>
+        <Button variant="ghost" size="sm" onClick={() => setShowSettings(true)}>
+          <SettingsIcon className="size-4" /> Settings
+        </Button>
       </div>
-      <div className="catalog">
-        {loading && <p className="muted">Loading…</p>}
-        {catalogError && <p className="muted">Connection failed: {catalogError}</p>}
+      <div className="flex flex-col gap-4">
+        {loading && <p className="text-muted-foreground">Loading…</p>}
+        {catalogError && (
+          <p className="text-muted-foreground">Connection failed: {catalogError}</p>
+        )}
         {!loading && !catalogError && rows.length === 0 && (
-          <p className="muted">No files in the catalog yet.</p>
+          <p className="text-muted-foreground">No files in the catalog yet.</p>
         )}
         <CatalogList groups={groupAlbums(rows)} onDownload={(r) => void onDownload(r)} chosenDir={chosenDir} />
       </div>
