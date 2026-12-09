@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Loader2 } from "lucide-react";
 import AppSidebar from "./components/AppSidebar";
 import DownloadsAside from "./components/DownloadsAside";
 import DownloadsPanel from "./components/DownloadsPanel";
@@ -10,6 +9,7 @@ import FirstRunGate from "./components/FirstRunGate";
 import PaneResizer from "./components/PaneResizer";
 import SearchBar from "./components/SearchBar";
 import SettingsScreen from "./components/SettingsScreen";
+import SortMenu from "./components/SortMenu";
 import { sortRows, type CatalogRow, type SortMode } from "./catalog";
 import { enqueueDownload, loadCatalog, openFolderDialog } from "./lib/tauri";
 
@@ -29,12 +29,6 @@ function Main() {
   const clamp = (v: number, lo: number, hi: number) =>
     Math.min(hi, Math.max(lo, v));
   const [sortMode, setSortMode] = useState<SortMode>("default");
-  const SORT_LABELS: Record<SortMode, string> = {
-    default: "Sort",
-    name: "Name",
-    size: "Size",
-    date: "Date",
-  };
   const sortedRows = useMemo(() => sortRows(rows, sortMode), [rows, sortMode]);
   const chosenDirRef = useRef(chosenDir);
   chosenDirRef.current = chosenDir;
@@ -105,7 +99,7 @@ function Main() {
   }
 
   return (
-    <div className="flex h-screen w-screen bg-neutral-800 p-1">
+    <div className="flex h-screen w-screen bg-shell p-1">
       <AppSidebar
         collapsed={!sidebarOpen}
         width={sidebarWidth}
@@ -120,7 +114,7 @@ function Main() {
           onDragEnd={() => setResizing(null)}
         />
       )}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-card">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-card">
         <header className="flex h-11 shrink-0 items-center border-b border-border/50 px-3">
           <FilterBar
             active={mediaType}
@@ -132,21 +126,7 @@ function Main() {
         <main className="flex min-h-0 flex-1 flex-col overflow-auto p-3">
           <div className="mb-3 flex h-9 items-center gap-2 rounded-md bg-muted/40 px-2">
             <SearchBar onSearch={setQ} />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground"
-              title={`Sort: ${SORT_LABELS[sortMode]}`}
-              aria-label={`Sort: ${SORT_LABELS[sortMode]}`}
-              onClick={() =>
-                setSortMode((m) =>
-                  m === "default" ? "name" : m === "name" ? "size" : m === "size" ? "date" : "default",
-                )
-              }
-            >
-              <ArrowUpDown className="size-3.5" />
-              {sortMode === "default" ? "Sort" : SORT_LABELS[sortMode]}
-            </Button>
+            <SortMenu mode={sortMode} onChange={setSortMode} />
           </div>
           {loading && rows.length === 0 ? (
             // First load: centered spinner instead of an empty table.

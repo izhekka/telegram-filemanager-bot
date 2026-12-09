@@ -18,7 +18,7 @@ export default function DownloadsAside({
   return (
     <aside
       style={{ width: open ? width : 0 }}
-      className={`relative flex shrink-0 flex-col overflow-hidden rounded-[10px] bg-card ${
+      className={`relative flex shrink-0 flex-col overflow-hidden rounded-lg bg-card ${
         sliding ? "" : "transition-[width] duration-200 ease-in-out"
       }`}
     >

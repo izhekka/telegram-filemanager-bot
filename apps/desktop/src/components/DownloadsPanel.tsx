@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -136,16 +137,16 @@ export default function DownloadsPanel({ namesByUniqueId }: Props) {
   return (
     <div className="flex flex-col gap-1 p-2 pt-4">
       {floodRecent && (
-        <div className="rounded-md bg-amber-950/40 px-2 py-1 text-amber-200 text-xs">
+        <Alert variant="warning" className="rounded-md px-2 py-1 text-xs">
           Telegram rate limit — resuming in {floodSeconds}s
-        </div>
+        </Alert>
       )}
       {list.map((item) => (
         <div className="flex flex-col gap-1 py-0.5" key={item.id}>
           {item.state !== "done" && item.state !== "failed" && item.total > 0 && (
             <Progress
               value={(item.bytes / item.total) * 100}
-              className="[&>div]:bg-emerald-500"
+              variant="success"
             />
           )}
           <div className="flex items-center justify-between gap-2">

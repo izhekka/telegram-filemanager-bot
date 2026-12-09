@@ -1,6 +1,7 @@
 import { MEDIA_TYPES } from "@tgarchive/shared";
 import { mediaTypeDotClass } from "../lib/mediaTypeColors";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 
 /** Display labels for the raw media_type keys (values stay keys). */
 const LABELS: Record<string, string> = {
@@ -19,38 +20,40 @@ interface Props {
   onFilter: (type: string | null) => void;
 }
 
+/**
+ * Media filter as a shadcn Button Group: one connected bar of outline
+ * buttons (the group collapses inner borders/rounding); the active segment
+ * fills with muted, as the previous toggle pills did. Clicking the active
+ * segment clears the filter (same contract as the old single ToggleGroup).
+ */
 export default function MediaTypeFilter({ active, onFilter }: Props) {
   return (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      value={active ?? ""}
-      onValueChange={(v) => onFilter(v === "" ? null : v)}
-    >
-      {["All", ...MEDIA_TYPES].map((type) =>
-        type === "All" ? (
-          <ToggleGroupItem
-            key="all"
-            value=""
-            className="rounded-full h-6 px-2.5 text-xs"
-          >
-            <span className="text-muted-foreground">All</span>
-          </ToggleGroupItem>
-        ) : (
-          <ToggleGroupItem
-            key={type}
-            value={type}
-            className="rounded-full h-6 px-2.5 text-xs"
-          >
-            <span
-              aria-hidden
-              className={`inline-block size-1.5 rounded-full ${mediaTypeDotClass(type)}`}
-            />
-            <span className="text-muted-foreground">{LABELS[type] ?? type}</span>
-          </ToggleGroupItem>
-        ),
-      )}
-    </ToggleGroup>
+    <ButtonGroup>
+      <Button
+        variant="outline"
+        size="xs"
+        className={`px-2.5 ${active === null ? "bg-muted dark:bg-muted" : ""}`}
+        aria-pressed={active === null}
+        onClick={() => onFilter(null)}
+      >
+        <span className="text-muted-foreground">All</span>
+      </Button>
+      {MEDIA_TYPES.map((type) => (
+        <Button
+          key={type}
+          variant="outline"
+          size="xs"
+          className={`px-2.5 ${active === type ? "bg-muted dark:bg-muted" : ""}`}
+          aria-pressed={active === type}
+          onClick={() => onFilter(active === type ? null : type)}
+        >
+          <span
+            aria-hidden
+            className={`inline-block size-1.5 rounded-full ${mediaTypeDotClass(type)}`}
+          />
+          <span className="text-muted-foreground">{LABELS[type] ?? type}</span>
+        </Button>
+      ))}
+    </ButtonGroup>
   );
 }

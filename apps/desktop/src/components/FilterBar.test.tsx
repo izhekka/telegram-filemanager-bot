@@ -30,12 +30,12 @@ test("renders both pane toggles and the type toggles", async () => {
   );
 
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: "All" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
   for (const type of MEDIA_TYPES) {
-    expect(screen.getByRole("radio", { name: LABELS[type] })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: LABELS[type] })).toBeInTheDocument();
   }
 
-  fireEvent.click(screen.getByRole("radio", { name: "Video" }));
+  fireEvent.click(screen.getByRole("button", { name: "Video" }));
   expect(onFilter).toHaveBeenCalledWith("video");
   fireEvent.click(screen.getByTitle("Toggle sidebar"));
   expect(onToggleSidebar).toHaveBeenCalledOnce();

@@ -1,5 +1,5 @@
 import { MEDIA_TYPES } from "@tgarchive/shared";
-import { MEDIA_TYPE_DOTS } from "./mediaTypeColors";
+import { MEDIA_TYPE_DOTS, mediaTypeDotClass } from "./mediaTypeColors";
 
 test("every MEDIA_TYPES entry has a bg- dot class", () => {
   expect(
@@ -9,6 +9,10 @@ test("every MEDIA_TYPES entry has a bg- dot class", () => {
   ).toBe(true);
 });
 
-test("photo maps to emerald", () => {
-  expect(MEDIA_TYPE_DOTS.photo).toBe("bg-emerald-400");
+test("photo maps to its dot token", () => {
+  expect(MEDIA_TYPE_DOTS.photo).toBe("bg-dot-photo");
+});
+
+test("unknown media type falls back to the neutral dot", () => {
+  expect(mediaTypeDotClass("holographic")).toBe("bg-dot-other");
 });

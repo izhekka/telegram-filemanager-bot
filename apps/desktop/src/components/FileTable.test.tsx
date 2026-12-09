@@ -45,7 +45,7 @@ test("row shows type dot, name, size, date", () => {
   render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
   const nameCell = screen.getByText("holiday.jpg");
   const row = nameCell.closest("tr")!;
-  const dot = row.querySelector<HTMLElement>("span.bg-emerald-400");
+  const dot = row.querySelector<HTMLElement>("span.bg-dot-photo");
   expect(dot).toBeInTheDocument();
   // The dot must actually take space: inline-block, 8px square.
   expect(dot!.className).toContain("inline-block");
@@ -97,4 +97,10 @@ test("long names render in a truncating cell", () => {
     />,
   );
   expect(screen.getByText("long".repeat(120) + ".jpg").className).toContain("truncate");
+});
+
+test("last row keeps its bottom hairline (registry TableBody must not strip it)", () => {
+  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
+  const tbody = document.querySelector("tbody")!;
+  expect(tbody.className).toContain("[&_tr:last-child]:border-b");
 });

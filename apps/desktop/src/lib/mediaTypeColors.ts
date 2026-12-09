@@ -1,21 +1,22 @@
 import { MEDIA_TYPES } from "@tgarchive/shared";
 
 /**
- * Per-media-type dot colors, tuned for the dark theme. Keys of MEDIA_TYPES;
- * full class literals so Tailwind v4's scanner keeps every palette shade.
+ * Per-media-type dot classes. Values are token utilities backed by the
+ * --dot-* custom properties in index.css (the only place raw color values
+ * live). Keys of MEDIA_TYPES.
  */
 export const MEDIA_TYPE_DOTS: Record<(typeof MEDIA_TYPES)[number], string> = {
-  photo: "bg-emerald-400",
-  document: "bg-blue-400",
-  video: "bg-violet-400",
-  audio: "bg-sky-400",
-  voice: "bg-amber-400",
-  video_note: "bg-orange-400",
-  animation: "bg-pink-400",
-  sticker: "bg-yellow-400",
+  photo: "bg-dot-photo",
+  document: "bg-dot-document",
+  video: "bg-dot-video",
+  audio: "bg-dot-audio",
+  voice: "bg-dot-voice",
+  video_note: "bg-dot-video-note",
+  animation: "bg-dot-animation",
+  sticker: "bg-dot-sticker",
 };
 
-/** Dot color for a media type; neutral fallback for unknown values. */
+/** Dot class for a media type; neutral fallback for unknown values. */
 export function mediaTypeDotClass(type: string): string {
-  return (MEDIA_TYPE_DOTS as Record<string, string>)[type] ?? "bg-neutral-400";
+  return (MEDIA_TYPE_DOTS as Record<string, string>)[type] ?? "bg-dot-other";
 }

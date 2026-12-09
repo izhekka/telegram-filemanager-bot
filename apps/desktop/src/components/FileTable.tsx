@@ -1,6 +1,14 @@
 import type { CatalogRow } from "../catalog";
 import { mediaTypeDotClass } from "../lib/mediaTypeColors";
 import { formatBytes, formatDate } from "../lib/format";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
 
@@ -9,49 +17,56 @@ interface Props {
   onDownload: (rows: CatalogRow["row"][]) => void;
 }
 
-// Supabase-table-editor look: hairline cell grid (vertical + horizontal),
-// medium-weight muted header, sticky header and right-stuck action column.
+// Supabase-table-editor look on shadcn Table primitives: hairline cell grid
+// (vertical + horizontal), medium-weight muted header, sticky header and
+// right-stuck action column (ui/table.tsx drops the container overflow so
+// the main pane stays the sticky scrollport).
 export default function FileTable({ rows, onDownload }: Props) {
   return (
-    <table className="w-full text-xs">
-      <thead>
-        <tr>
-          {["Type", "File name", "Size", "Created at", "Actions"].map((label, i) => (
-            <th
-              key={label}
-              scope="col"
-              className={`sticky top-0 z-10 border-b border-border bg-card px-2 py-1.5 text-left font-medium text-muted-foreground ${
-                i === 0 ? "w-10" : ""
-              } ${i === 2 ? "text-right" : ""} ${
-                i === 4 ? "sticky right-0 z-10 border-l" : "border-r"
-              }`}
-            >
-              {label}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
+    <Table className="w-full text-xs">
+      <TableHeader>
+        <TableRow className="border-border hover:bg-transparent">
+          {["Type", "File name", "Size", "Created at", "Actions"].map(
+            (label, i) => (
+              <TableHead
+                key={label}
+                scope="col"
+                className={`sticky top-0 z-10 border-b border-border bg-card px-2 py-1.5 text-left align-middle font-medium text-muted-foreground h-auto ${
+                  i === 0 ? "w-10" : ""
+                } ${i === 2 ? "text-right" : ""} ${
+                  i === 4 ? "sticky right-0 z-10 border-l" : "border-r"
+                }`}
+              >
+                {label}
+              </TableHead>
+            ),
+          )}
+        </TableRow>
+      </TableHeader>
+      <TableBody className="[&_tr:last-child]:border-b">
         {rows.map((r) => (
-          <tr key={r.row.id} className="border-b border-border/50 hover:bg-accent/50">
-            <td className="w-10 px-2 py-1">
+          <TableRow
+            key={r.row.id}
+            className="border-b border-border/50 hover:bg-accent/50"
+          >
+            <TableCell className="w-10 px-2 py-1">
               <span
                 aria-hidden
                 className={`inline-block size-2 rounded-full ${mediaTypeDotClass(r.row.media_type)}`}
               />
-            </td>
-            <td className="max-w-0 px-2 py-1">
+            </TableCell>
+            <TableCell className="max-w-0 px-2 py-1">
               <span className="block truncate">
                 {r.row.file_name ?? r.row.file_unique_id}
               </span>
-            </td>
-            <td className="px-2 py-1 text-right whitespace-nowrap">
+            </TableCell>
+            <TableCell className="px-2 py-1 text-right">
               {formatBytes(r.row.file_size)}
-            </td>
-            <td className="px-2 py-1 whitespace-nowrap">
+            </TableCell>
+            <TableCell className="px-2 py-1">
               {formatDate(r.row.message_date)}
-            </td>
-            <td className="sticky right-0 z-10 border-b border-border/50 bg-card px-2 py-1 text-center">
+            </TableCell>
+            <TableCell className="sticky right-0 z-10 border-b border-border/50 bg-card px-2 py-1 text-center">
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -62,10 +77,10 @@ export default function FileTable({ rows, onDownload }: Props) {
               >
                 <Download className="size-3.5" />
               </Button>
-            </td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }

@@ -3,8 +3,12 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 
-/* Dark mode follows the OS: no custom-variant line means Tailwind v4's
-   default dark: variant is prefers-color-scheme (no .dark class is used). */
+/* Dark-only app: the palette lives on :root and the .dark class is forced on
+   the document root (main.tsx), so registry components' dark: variants hold
+   regardless of the OS setting. @custom-variant redirects Tailwind's dark:
+   from prefers-color-scheme to the class. */
+
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
@@ -40,6 +44,19 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
+    --color-shell: var(--shell);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-dot-photo: var(--dot-photo);
+    --color-dot-document: var(--dot-document);
+    --color-dot-video: var(--dot-video);
+    --color-dot-audio: var(--dot-audio);
+    --color-dot-voice: var(--dot-voice);
+    --color-dot-video-note: var(--dot-video-note);
+    --color-dot-animation: var(--dot-animation);
+    --color-dot-sticker: var(--dot-sticker);
+    --color-dot-other: var(--dot-other);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -50,42 +67,6 @@
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -109,6 +90,7 @@
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
+    --radius: 0.625rem;
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -117,7 +99,21 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
-  }
+    /* App tokens: values equal the Tailwind palette literals they replace
+       (verified against tailwindcss@4.3.5 theme.css). */
+    --shell: oklch(0.269 0 0);                      /* == neutral-800 */
+    --success: oklch(0.696 0.17 162.48);            /* == emerald-500 */
+    --warning: oklch(0.279 0.077 45.635);           /* == amber-950 */
+    --warning-foreground: oklch(0.924 0.12 95.746); /* == amber-200 */
+    --dot-photo: oklch(0.765 0.177 163.223);        /* == emerald-400 */
+    --dot-document: oklch(0.707 0.165 254.624);     /* == blue-400 */
+    --dot-video: oklch(0.702 0.183 293.541);        /* == violet-400 */
+    --dot-audio: oklch(0.746 0.16 232.661);         /* == sky-400 */
+    --dot-voice: oklch(0.828 0.189 84.429);         /* == amber-400 */
+    --dot-video-note: oklch(0.75 0.183 55.934);     /* == orange-400 */
+    --dot-animation: oklch(0.718 0.202 349.761);    /* == pink-400 */
+    --dot-sticker: oklch(0.852 0.199 91.936);       /* == yellow-400 */
+    --dot-other: oklch(0.708 0 0);                  /* == neutral-400 */
 }
 
 @layer base {

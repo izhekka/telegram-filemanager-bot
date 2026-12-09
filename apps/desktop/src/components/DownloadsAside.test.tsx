@@ -22,6 +22,6 @@ test("when open the aside is a rounded dark card at the given width", () => {
   );
   const aside = screen.getByText("panel content").closest("aside")!;
   expect(aside.style.width).toBe("360px");
-  expect(aside.className).toContain("rounded-[10px]");
+  expect(aside.className).toContain("rounded-lg");
   expect(aside.className).toContain("bg-card");
 });

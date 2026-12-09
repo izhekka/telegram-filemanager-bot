@@ -47,13 +47,25 @@ export default function PaneResizer({
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      tabIndex={0}
       data-dragging={dragging ? "true" : undefined}
-      className="w-1 shrink-0 cursor-col-resize bg-sky-500/0 transition-colors hover:bg-sky-500/40 data-[dragging]:bg-sky-500/60"
+      className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-foreground/20 focus-visible:bg-foreground/30 data-[dragging]:bg-foreground/30"
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         lastX.current = e.clientX;
         setDragging(true);
         onDragStart?.();
+      }}
+      onKeyDown={(e) => {
+        const step =
+          e.key === "ArrowRight" || e.key === "ArrowUp"
+            ? 8
+            : e.key === "ArrowLeft" || e.key === "ArrowDown"
+              ? -8
+              : 0;
+        if (step === 0) return;
+        e.preventDefault();
+        cb.current.onDelta(step);
       }}
     />
   );
