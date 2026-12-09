@@ -1,4 +1,5 @@
 import { MEDIA_TYPES } from "@tgarchive/shared";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 interface Props {
   active: string | null;
@@ -7,16 +8,18 @@ interface Props {
 
 export default function MediaTypeFilter({ active, onFilter }: Props) {
   return (
-    <div className="media-filter">
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      value={active ?? ""}
+      onValueChange={(v) => onFilter(v === "" ? null : v)}
+    >
       {MEDIA_TYPES.map((type) => (
-        <button
-          key={type}
-          className={active === type ? "chip active" : "chip"}
-          onClick={() => onFilter(active === type ? null : type)}
-        >
+        <ToggleGroupItem key={type} value={type}>
           {type}
-        </button>
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
   );
 }
