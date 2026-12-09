@@ -24,7 +24,11 @@ export default function FirstRunGate({ children }: Props) {
   }, []);
 
   if (configured === null) {
-    return <main className="container"><p className="muted">Loading…</p></main>;
+    return (
+      <main className="mx-auto max-w-xl py-16 text-center">
+        <p className="text-muted-foreground">Loading…</p>
+      </main>
+    );
   }
   if (configured === false) {
     return <SettingsScreen onConfigured={() => setConfigured(true)} />;
