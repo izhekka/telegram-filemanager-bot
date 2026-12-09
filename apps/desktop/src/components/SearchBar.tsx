@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Input } from "@/components/ui/input";
 
 interface Props {
   onSearch: (value: string) => void;
@@ -20,9 +21,10 @@ export default function SearchBar({ onSearch }: Props) {
   }, [value]);
 
   return (
-    <input
+    <Input
       type="search"
       placeholder="Search files and captions…"
+      className="w-full max-w-md"
       value={value}
       onChange={(e) => setValue(e.target.value)}
     />
