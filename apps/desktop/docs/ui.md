@@ -1,8 +1,8 @@
 # shadcn/ui — how this app uses it
 
 The footprint for building UI here. Follow it so every screen stays one
-system. Workflow rules live in [sdlc.md](sdlc.md); scoping in
-[ponytail.md](ponytail.md).
+system. Workflow rules live in [sdlc.md](../../../docs/sdlc.md); scoping in
+[ponytail.md](../../../docs/ponytail.md).
 
 ## The rules
 

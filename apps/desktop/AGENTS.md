@@ -13,7 +13,7 @@ were asked to do before you start.
 ## Working mode: ponytail (always on)
 
 Every change request — implementation, fix, refactor, review, dependency
-choice — is scoped with [`docs/ponytail.md`](docs/ponytail.md): the smallest
+choice — is scoped with [`docs/ponytail.md`](../../docs/ponytail.md): the smallest
 change that fully solves the task. Applies without being asked; default
 level `full`, the user may request `lite`/`ultra`. It governs how much code
 to write, not how work is gated — the branch/review/landing flow still
@@ -39,15 +39,15 @@ Details: [`docs/architecture.md`](docs/architecture.md).
 
 | Read | When |
 |------|------|
-| [`docs/sdlc.md`](docs/sdlc.md) | **Before starting any work** — the workflow: branch first, superpowers flow, hard stops, squash rules. Always in force. |
+| [`docs/sdlc.md`](../../docs/sdlc.md) | **Before starting any work** — the workflow: branch first, superpowers flow, hard stops, squash rules. Always in force. |
 | [`docs/architecture.md`](docs/architecture.md) | Before changing data flow, Tauri IPC, the download queue, or anything touching the server/Telegram/Supabase — components, connections, external integrations. |
 | [`docs/ui.md`](docs/ui.md) | Before any UI work — shadcn/ui usage rules: tokens-only theming, owned `ui/` components, established patterns, verification bar. |
-| [`docs/ponytail.md`](docs/ponytail.md) | Scoping every change (always on) — smallest change that fully solves the task. |
+| [`docs/ponytail.md`](../../docs/ponytail.md) | Scoping every change (always on) — smallest change that fully solves the task. |
 | [`.agents/skills/shadcn/`](.agents/skills/shadcn/SKILL.md) | When working with shadcn/ui components or the shadcn CLI — project-aware skill (loads automatically in capable agents; includes CLI reference, theming, MCP). |
 | [`.agents/skills/migrate-radix-to-base/`](.agents/skills/migrate-radix-to-base/) | When migrating a component from Radix to Base UI. |
 
 **Iron rules** (details in the guides): never edit on `main`; hard stop for
-spec approval before any build; hard stop before merge/push; squash only
+spec approval before any build; hard stop before merge/push; merge = squash only,
 after explicit approval; all raw colors live only in `src/index.css`; never
 touch the `-webkit-user-select` block at the bottom of `index.css`; Base UI
 only — no Radix imports or dependencies (the drift-guard test enforces it).

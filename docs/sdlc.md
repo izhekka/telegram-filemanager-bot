@@ -64,11 +64,14 @@ RED→GREEN, suite green); defer Minors to the owner with the final report.
 ## 7. HARD STOP — finishing
 
 **Never merge, push, or publish on your own.** When work is complete and
-verified, present the finishing options (merge locally / push + PR / keep
-branch) and wait for the owner's choice.
+verified, present the finishing options (squash-merge locally / push + PR /
+keep branch) and wait for the owner's choice.
 
-## 8. Squash only if allowed — and only after explicit approval
+## 8. Merge = squash, only after explicit approval
 
-History rewriting (squash/fixup) happens **only** when the owner allows it,
-and only on an explicit, current approval — a past approval does not carry
-over. Default: keep the per-task commits as they are.
+Landing is **always a squash merge** — the per-task commits stay on the
+branch, `main` gets one commit per landing. There is no merge option that
+keeps per-task commits. The squash happens **only** on the owner's
+explicit, current approval at the finish gate — a past approval does not
+carry over. Fixup/rewrite beyond the landing squash is not part of the
+flow.

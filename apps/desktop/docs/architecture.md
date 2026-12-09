@@ -75,16 +75,16 @@ UI kit: shadcn/ui — rules in [ui.md](ui.md).
 
 ## Server (`apps/server`) — what the desktop depends on
 
-Next.js App Router, API-only. Three routes:
+Next.js App Router, API-only. The desktop consumes two Bearer-protected
+(`DESKTOP_API_KEY`) endpoints — the full contract is in the Rust section
+above (`api.rs`):
 
-| Route | Auth | Purpose |
-|-------|------|---------|
-| `POST /api/webhook` | `x-telegram-bot-api-secret-token` ≡ `TELEGRAM_WEBHOOK_SECRET` (timing-safe) | Telegram updates → extract media metadata (priority photo→document→video→audio→voice→video_note→animation→sticker), filter by `TEAM_CHAT_IDS`, upsert into `media_files` (unique `chat_id,message_id`). Never fails the webhook. |
-| `GET /api/files` | `DESKTOP_API_KEY` bearer | Catalog query: ilike search on file_name/caption, media_type/chat_id filters, `message_date desc`, range pagination, count; response validated by shared zod schema. |
-| `GET /api/config` | `DESKTOP_API_KEY` bearer | Returns `TELEGRAM_API_ID/HASH/BOT_TOKEN/WEBHOOK_SECRET` so the desktop can run MTProto itself (500 `config_missing` if unset). |
+- `GET /api/files` — the catalog (search / filter / pagination).
+- `GET /api/config` — MTProto credentials that boot the download engine.
 
-No queues/jobs — request-driven only. Ops scripts: `scripts/set-webhook.ts`,
-`scripts/new-api-key.ts`.
+Everything else — the webhook, auth details, route behavior, deployment —
+is the server's own concern:
+[`../server/docs/architecture.md`](../../server/docs/architecture.md).
 
 ## External integrations
 
@@ -92,19 +92,16 @@ No queues/jobs — request-driven only. Ops scripts: `scripts/set-webhook.ts`,
 |-------------|----------|-------|
 | Telegram Bot API | webhook ingestion; setWebhook management | server webhook; `scripts/`; desktop's webhook-swap peer-seeding fallback (`session.rs`) |
 | Telegram MTProto (grammers 0.12) | bot sign-in, message fetch, chunked media download | desktop Rust only |
-| Supabase Postgres | `media_files` catalog (admin client, `SUPABASE_URL` + `SUPABASE_SECRET_KEY` `sb_secret_…`; RLS deny-all, key bypasses) | server only — the desktop never touches Supabase |
+| Supabase Postgres | stores the catalog the API serves | server only (the desktop never touches Supabase) — [`../server/docs/data.md`](../../server/docs/data.md) |
 
 No Supabase Storage/Auth; libsql appears only as grammers' session-file
 format (not a remote Turso DB); reqwest uses rustls.
 
-## Supabase table `public.media_files`
+## Catalog schema (`public.media_files`)
 
-`id uuid PK` · `chat_id` + `message_id` (unique pair = dedup & lookup key) ·
-`media_type` (check-constrained to the 8 shared types) · `file_unique_id` ·
-`file_name` · `mime_type` · `file_size` · `media_group_id` (albums) ·
-`sender_user_id` · `sender_name` · `caption` · `message_date` ·
-`created_at`/`updated_at` (trigger). Indexes: sort
-(`chat_id, message_date desc, message_id desc`), media_type filter, pg_trgm
-GIN on file_name/caption for ilike, partial on `media_group_id`.
+Owned by the server: columns, RLS stance, indexes, and migration notes live
+in [`../server/docs/data.md`](../../server/docs/data.md). Desktop-relevant
+facts: `unique (chat_id, message_id)` is the row identity behind the
+catalog; `media_group_id` groups album messages for client-side grouping.
 
 Runbook for deployments/secrets: `docs/runbook.md` (repo root).
