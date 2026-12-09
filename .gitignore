@@ -1,11 +1,21 @@
+# macOS
 .DS_Store
+
+# Dependencies
 node_modules/
-.next/
+
+# Build output
 dist/
+.next/
 target/
+
+# Environment files
 .env
 .env.local
 .env.*.local
-.env.desktop.local
+
+# Telegram bot sessions
 *.session
+
+# Tooling / editor
 .superpowers/
