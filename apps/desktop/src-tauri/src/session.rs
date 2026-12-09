@@ -48,6 +48,9 @@ pub async fn open_or_create(path: &Path) -> Result<Arc<SqliteSession>, SessionEr
 /// The connected engine: the client plus the updates channel from the runner.
 pub struct Engine {
     pub client: Client,
+    /// grammers hands the pool's raw-updates receiver out of `connect`;
+    /// nothing consumes it today (peer learning flows through the handle).
+    #[allow(dead_code)]
     pub updates: mpsc::Receiver<UpdatesLike>,
 }
 
@@ -96,6 +99,9 @@ impl SessionView for SessionViewAdapter {
 /// chat, then re-register the webhook (never leave it deleted). The session
 /// should learn the peer from the received updates so steady-state resolution
 /// takes the cached path. Live-verified in Task 15.
+/// Wired only if the ambient cached peer resolution ever fails in the field
+/// (spec §4.2); see apps/desktop/docs/architecture.md.
+#[allow(dead_code)]
 pub async fn seed_peer_via_webhook_toggle(
     cfg: &TgConfig,
     base_url: &str,
@@ -164,6 +170,7 @@ pub async fn seed_peer_via_webhook_toggle(
 
 /// Restore the production webhook exactly as the server plan's
 /// `buildSetWebhookPayload` pins it (spec §5.2).
+#[allow(dead_code)] // helper of seed_peer_via_webhook_toggle
 async fn re_register_webhook(
     http: &reqwest::Client,
     api: &str,

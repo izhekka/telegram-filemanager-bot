@@ -5,7 +5,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::{ArchiveClient, ListParams};
-use crate::downloader::{DownloadEvent, DownloadItem, EventSink, Queue, Sleeper, SpaceProbe};
+use crate::downloader::{DownloadEvent, DownloadItem, EventSink, Queue};
 use crate::session::{self, Engine, SessionViewAdapter};
 use crate::settings::{self, Settings};
 use crate::source::GrammersSource;
@@ -114,7 +114,6 @@ pub async fn test_connection(api_base_url: String, bearer_key: String) -> Result
 #[tauri::command]
 pub async fn connect_engine<R: tauri::Runtime>(
     app: AppHandle<R>,
-    state: State<'_, AppState>,
 ) -> Result<(), String> {
     connect_engine_flow(app).await
 }
@@ -251,6 +250,8 @@ mod tests {
     use std::sync::atomic::{AtomicU8, Ordering};
     use std::time::Duration;
     use tauri::Manager;
+
+    use crate::downloader::{Sleeper, SpaceProbe};
 
     struct CountingSink(AtomicU8);
     impl EventSink for CountingSink {

@@ -482,7 +482,6 @@ mod tests {
                 message_id,
                 info: Some(SourceInfo {
                     size,
-                    file_name: None,
                 }),
                 good_chunks: chunks,
                 flood_once_at,
@@ -512,7 +511,6 @@ mod tests {
                 message_id,
                 info: Some(SourceInfo {
                     size,
-                    file_name: None,
                 }),
                 good_chunks: chunks,
                 flood_once_at: None,
@@ -542,7 +540,6 @@ mod tests {
                 message_id,
                 info: Some(SourceInfo {
                     size,
-                    file_name: None,
                 }),
                 good_chunks: chunks,
                 flood_once_at: None,

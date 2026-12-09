@@ -11,7 +11,6 @@ use crate::session::SessionViewAdapter;
 #[derive(Debug, Clone)]
 pub struct SourceInfo {
     pub size: u64,
-    pub file_name: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,7 +103,6 @@ impl DownloadSource for GrammersSource {
             .ok_or_else(|| SourceError::Transport("media has no known size".into()))?;
         Ok(Some(SourceInfo {
             size: size as u64,
-            file_name: None,
         }))
     }
 
