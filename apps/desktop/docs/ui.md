@@ -12,25 +12,32 @@ system. Workflow rules live in [sdlc.md](sdlc.md); scoping in
    and component APIs — use it. Hand-rolling is only OK when no registry
    component fits (today: `PaneResizer`, because the registry Resizable is
    percentage-based and cannot do our px clamps or sliding collapse).
-2. **`src/components/ui/` is owned source.** Editing generated components
+2. **Base UI, never Radix.** The registry style is `base-nova` and
+   primitives come from `@base-ui/react`. Radix UI must not reappear:
+   no `radix-ui`/`@radix-ui` imports, no radix dependencies, style stays
+   `base-*`. Enforced by `src/radix-drift-guard.test.ts` on every test
+   run. Base call-site idioms differ from Radix: `render={<Button />}`
+   instead of `asChild`, and menus need explicit `closeOnClick` to close
+   on select.
+3. **`src/components/ui/` is owned source.** Editing generated components
    is the shadcn model: extend the component (add a variant, adjust a base
    class) instead of fighting it from the outside with className hacks.
    Keep edits small and in the file's own style. Example: `Progress` grew a
    `success` variant; `Alert` grew a `warning` variant; `Table`'s container
    dropped `overflow-x-auto` so the sticky header binds to our scrollport.
-3. **Colors are tokens, nowhere else.** Raw color values live only in
+4. **Colors are tokens, nowhere else.** Raw color values live only in
    `src/index.css` (`:root` + `@theme inline`). App components use token
    utilities (`bg-shell`, `bg-card`, `bg-success`, `bg-dot-photo`) — never
    Tailwind palette literals (`bg-neutral-800`, `bg-emerald-500`). New
    colors = new tokens in `index.css`, then a token utility.
-4. **Dark-only.** One palette on `:root`; `.dark` forced on the document
+5. **Dark-only.** One palette on `:root`; `.dark` forced on the document
    root in `main.tsx`; `@custom-variant dark (&:is(.dark *))` in
    `index.css`. There is no light theme and no `prefers-color-scheme`
    logic; `dark:` variants are the normal way to write dark-mode values.
-5. **Never touch** the unlayered `-webkit-user-select` block at the bottom
+6. **Never touch** the unlayered `-webkit-user-select` block at the bottom
    of `index.css` (WKWebView needs it; Lightning CSS does not prefix).
-6. **Tooltips are native `title=`** — no Tooltip component.
-7. **Select nothing:** the app is `user-select: none` app-wide; only
+7. **Tooltips are native `title=`** — no Tooltip component.
+8. **Select nothing:** the app is `user-select: none` app-wide; only
    `input`/`textarea` opt into text selection.
 
 ## Conventions

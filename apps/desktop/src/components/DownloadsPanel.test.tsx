@@ -109,7 +109,9 @@ test("progress bar scales bytes/total", async () => {
   const indicator = screen
     .getByRole("progressbar")
     .querySelector<HTMLElement>("[data-slot=progress-indicator]");
-  expect(indicator!.style.transform).toBe("translateX(-75%)");
+  // Base UI drives the fill natively via inline width (the old radix shape
+  // used a translateX transform).
+  expect(indicator!.style.width).toBe("25%");
 });
 
 test("done event with no prior progress still surfaces the file", async () => {

@@ -33,17 +33,19 @@ export default function SortMenu({ mode, onChange }: Props) {
   const label = SORT_LABELS[mode];
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground"
-          title={`Sort: ${label}`}
-          aria-label={`Sort: ${label}`}
-        >
-          <ArrowUpDown className="size-3.5" />
-          {label}
-        </Button>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            title={`Sort: ${label}`}
+            aria-label={`Sort: ${label}`}
+          />
+        }
+      >
+        <ArrowUpDown className="size-3.5" />
+        {label}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuRadioGroup
@@ -51,7 +53,13 @@ export default function SortMenu({ mode, onChange }: Props) {
           onValueChange={(v) => onChange(v as SortMode)}
         >
           {ITEMS.map((item) => (
-            <DropdownMenuRadioItem key={item.value} value={item.value}>
+            <DropdownMenuRadioItem
+              key={item.value}
+              value={item.value}
+              // Base UI menus stay open on select by default; keep the
+              // Radix-era behavior (pick closes the menu).
+              closeOnClick
+            >
               {item.label}
             </DropdownMenuRadioItem>
           ))}

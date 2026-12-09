@@ -25,7 +25,7 @@ of its protected items.
 **Stack**
 
 - Desktop app: Tauri 2 (Rust backend) + React 19 + TypeScript, built with Vite
-- UI: Tailwind CSS v4 + shadcn/ui (`radix-nova` style, lucide icons), dark-only token theme
+- UI: Tailwind CSS v4 + shadcn/ui (`base-nova` style on `@base-ui/react`, lucide icons), dark-only token theme
 - Tests: vitest + React Testing Library; typecheck via `tsc --noEmit`
 - Backend: `apps/server` (Next.js API) over Supabase Postgres; Telegram ingestion via webhook; the desktop downloads media directly from Telegram over MTProto (grammers)
 - Monorepo: pnpm workspace — `apps/desktop`, `apps/server`, `packages/shared` (zod schemas)
@@ -49,4 +49,5 @@ Details: [`docs/architecture.md`](docs/architecture.md).
 **Iron rules** (details in the guides): never edit on `main`; hard stop for
 spec approval before any build; hard stop before merge/push; squash only
 after explicit approval; all raw colors live only in `src/index.css`; never
-touch the `-webkit-user-select` block at the bottom of `index.css`.
+touch the `-webkit-user-select` block at the bottom of `index.css`; Base UI
+only — no Radix imports or dependencies (the drift-guard test enforces it).
