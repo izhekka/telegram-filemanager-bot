@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import {
   cancelDownload,
   pauseDownloads,
@@ -115,33 +118,33 @@ export default function QueuePanel({ namesByUniqueId }: Props) {
   const list = [...items.values()];
   const floodRecent = floodAt !== null && Date.now() - floodAt < 5_000;
   return (
-    <div className="queue-panel">
-      <h2>Downloads</h2>
+    <div className="flex flex-col gap-1.5">
+      <h2 className="text-lg font-semibold">Downloads</h2>
       {floodRecent && (
-        <div className="flood-banner">
+        <div className="rounded-md bg-amber-100 px-3 py-1.5 text-sm dark:bg-amber-900/40">
           Telegram rate limit — resuming in {floodSeconds}s
         </div>
       )}
-      {list.length === 0 && <p className="muted">No downloads yet.</p>}
+      {list.length === 0 && <p className="text-muted-foreground">No downloads yet.</p>}
       {list.map((item) => (
-        <div className={`queue-item ${item.state}`} key={item.id}>
-          <div className="row-line">
-            <span className="name">{item.name || item.fileUniqueId || item.id}</span>
-            {item.state === "done" && <span className="badge ok">✓ done</span>}
+        <div className="flex flex-col gap-1 py-0.5" key={item.id}>
+          <div className="flex items-center gap-2">
+            <span className="font-medium">{item.name || item.fileUniqueId || item.id}</span>
+            {item.state === "done" && <Badge>✓ done</Badge>}
             {item.state === "failed" && (
-              <span className="badge unavail">{item.error}</span>
+              <Badge variant="destructive">{item.error}</Badge>
             )}
             {item.state !== "failed" && item.total > 0 && (
-              <span className="meta">
+              <span className="text-muted-foreground text-xs">
                 {formatBytes(item.bytes)} / {formatBytes(item.total)}
               </span>
             )}
-            <button onClick={() => void pauseDownloads()}>Pause</button>
-            <button onClick={() => void resumeDownloads()}>Resume</button>
-            <button onClick={() => void cancelDownload(item.id)}>Cancel</button>
+            <Button variant="ghost" size="sm" onClick={() => void pauseDownloads()}>Pause</Button>
+            <Button variant="ghost" size="sm" onClick={() => void resumeDownloads()}>Resume</Button>
+            <Button variant="ghost" size="sm" onClick={() => void cancelDownload(item.id)}>Cancel</Button>
           </div>
           {item.total > 0 && item.state !== "done" && (
-            <progress value={item.bytes} max={item.total} />
+            <Progress value={(item.bytes / item.total) * 100} />
           )}
           {item.state === "active" && item.firstProgressAt !== null && item.total > 0 && (
             <SpeedLine item={item} />
@@ -157,7 +160,7 @@ function SpeedLine({ item }: { item: QueueItem }) {
   const elapsed = Date.now() - item.firstProgressAt;
   const { bps, etaSec } = speedEta(elapsed, item.bytes, item.total);
   return (
-    <span className="meta">
+    <span className="text-muted-foreground text-xs">
       {formatBytes(bps)}/s{etaSec !== null ? ` · ETA ${etaSec}s` : ""}
     </span>
   );
