@@ -2,10 +2,10 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, vi } from "vitest";
 import QueuePanel from "./QueuePanel";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type Event } from "@tauri-apps/api/event";
 import * as tauri from "../lib/tauri";
 
-type Handler = (e: unknown) => void;
+type Handler = (e: Event<unknown>) => void;
 const handlers = new Map<string, Handler>();
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("../lib/tauri", () => ({
@@ -13,7 +13,8 @@ vi.mock("../lib/tauri", () => ({
   resumeDownloads: vi.fn(),
   cancelDownload: vi.fn(),
 }));
-const emit = (event: string, payload: unknown) => act(() => handlers.get(event)?.({ payload }));
+const emit = (event: string, payload: unknown) =>
+  act(() => handlers.get(event)?.({ payload } as unknown as Event<unknown>));
 const flushSubs = () => act(async () => undefined);
 beforeEach(async () => {
   vi.clearAllMocks();
