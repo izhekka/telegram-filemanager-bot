@@ -219,8 +219,28 @@ pub fn resume_downloads(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+pub fn pause_download(state: State<'_, AppState>, id: String) {
+    state.queue.pause_item(&id);
+}
+
+#[tauri::command]
+pub fn resume_download(state: State<'_, AppState>, id: String) {
+    state.queue.resume_item(&id);
+}
+
+#[tauri::command]
 pub fn cancel_download(state: State<'_, AppState>, id: String) {
     state.queue.cancel(&id);
+}
+
+#[tauri::command]
+pub fn reveal_in_folder(path: String) -> Result<(), String> {
+    crate::reveal::reveal(&path)
+}
+
+#[tauri::command]
+pub fn open_file(path: String) -> Result<(), String> {
+    crate::reveal::open(&path)
 }
 
 #[cfg(test)]

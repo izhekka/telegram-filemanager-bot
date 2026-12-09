@@ -79,6 +79,7 @@ pub struct Queue {
     space: Arc<dyn SpaceProbe>,
     sink: Arc<dyn EventSink>,
     paused: AtomicBool,
+    paused_items: Mutex<HashSet<String>>,
     cancelled: Mutex<HashSet<String>>,
     current: Mutex<Option<String>>,
 }
@@ -102,6 +103,7 @@ impl Queue {
             space,
             sink,
             paused: AtomicBool::new(false),
+            paused_items: Mutex::new(HashSet::new()),
             cancelled: Mutex::new(HashSet::new()),
             current: Mutex::new(None),
         }
@@ -120,13 +122,30 @@ impl Queue {
     pub fn resume_all(&self) {
         self.paused.store(false, Ordering::SeqCst);
     }
+    /// Per-item pause: `id` waits (before its run starts or mid-stream, wherever
+    /// it currently sits) until `resume_item` clears it. Later items queue
+    /// behind it — the queue is serial.
+    pub fn pause_item(&self, id: &str) {
+        self.paused_items.lock().unwrap().insert(id.to_string());
+    }
+    pub fn resume_item(&self, id: &str) {
+        self.paused_items.lock().unwrap().remove(id);
+    }
+    fn is_item_paused(&self, id: &str) -> bool {
+        self.paused_items.lock().unwrap().contains(id)
+    }
     pub fn cancel(&self, id: &str) {
         self.cancelled.lock().unwrap().insert(id.to_string());
     }
     pub async fn run(self: Arc<Self>) {
         let mut rx = self.rx.lock().unwrap().take().expect("run called twice");
         while let Some(item) = rx.recv().await {
-            while self.paused.load(Ordering::SeqCst) {
+            while self.paused.load(Ordering::SeqCst) || self.is_item_paused(&item.id) {
+                // Cancel releases a paused item even before it starts;
+                // process() below fails it as "cancelled".
+                if self.cancelled.lock().unwrap().contains(&item.id) {
+                    break;
+                }
                 // Race-free pause: re-check before taking any item.
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -135,8 +154,9 @@ impl Queue {
     }
 
     /// Flood handling shared by the probe and the stream loop. Returns once the
-    /// queue should retry (after a Pause sleep or a Park clear).
-    async fn handle_flood(&self, wait_seconds: i64) {
+    /// queue should retry (after a Pause sleep or a Park clear). `id` ties the
+    /// Park wait to the flooding item so an individual `pause_item` holds it too.
+    async fn handle_flood(&self, id: &str, wait_seconds: i64) {
         match flood_action(wait_seconds) {
             FloodAction::Pause(w) => {
                 self.sink.emit(&DownloadEvent::Flood { wait_seconds });
@@ -145,7 +165,9 @@ impl Queue {
             FloodAction::Park => {
                 self.sink.emit(&DownloadEvent::Flood { wait_seconds });
                 self.paused.store(true, Ordering::SeqCst);
-                while self.paused.load(Ordering::SeqCst) {
+                while (self.paused.load(Ordering::SeqCst) || self.is_item_paused(id))
+                    && !self.cancelled.lock().unwrap().contains(id)
+                {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
@@ -204,7 +226,7 @@ impl Queue {
                     *self.current.lock().unwrap() = None;
                     return;
                 }
-                Err(SourceError::FloodWait(s)) => self.handle_flood(s).await,
+                Err(SourceError::FloodWait(s)) => self.handle_flood(&id, s).await,
                 Err(SourceError::Transport(e)) => {
                     transport_attempts += 1;
                     if transport_attempts >= MAX_TRANSPORT_ATTEMPTS {
@@ -272,6 +294,12 @@ impl Queue {
             let mut last_emit = Instant::now();
             let mut last_emit_bytes = received;
             while let Some(chunk) = stream.next().await {
+                // Mid-stream global/per-item pause: bytes stop flowing here.
+                while (self.paused.load(Ordering::SeqCst) || self.is_item_paused(&id))
+                    && !self.cancelled.lock().unwrap().contains(&id)
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
                 // Mid-stream cancel: keep the .part for resume (plan step 6).
                 if self.cancelled.lock().unwrap().remove(&id) {
                     self.sink.emit(&DownloadEvent::Failed {
@@ -304,7 +332,7 @@ impl Queue {
                         }
                     }
                     Err(SourceError::FloodWait(s)) => {
-                        self.handle_flood(s).await;
+                        self.handle_flood(&id, s).await;
                         continue 'stream;
                     }
                     Err(SourceError::Transport(e)) => {
@@ -422,6 +450,7 @@ mod tests {
         good_chunks: Vec<Vec<u8>>,
         flood_once_at: Option<usize>,
         transport_fail_calls: usize,
+        gate: Option<Arc<tokio::sync::Notify>>,
     }
 
     struct MockSource {
@@ -458,6 +487,7 @@ mod tests {
                 good_chunks: chunks,
                 flood_once_at,
                 transport_fail_calls: 0,
+                gate: None,
             });
         }
         fn add_gone(&self, message_id: i64) {
@@ -467,6 +497,7 @@ mod tests {
                 good_chunks: Vec::new(),
                 flood_once_at: None,
                 transport_fail_calls: 0,
+                gate: None,
             });
         }
         /// Chunk-stream calls below/at `transport_fail_calls` yield Transport("blip").
@@ -486,6 +517,7 @@ mod tests {
                 good_chunks: chunks,
                 flood_once_at: None,
                 transport_fail_calls,
+                gate: None,
             });
         }
         fn stream_calls(&self, message_id: i64) -> usize {
@@ -495,6 +527,28 @@ mod tests {
                 .get(&message_id)
                 .cloned()
                 .unwrap_or(0)
+        }
+        /// After the first chunk, the stream blocks on the `Notify` — an empty
+        /// chunk stands in for the blocked bytes, so a test can control pacing
+        /// across an await point.
+        fn add_gated(
+            &self,
+            message_id: i64,
+            size: u64,
+            chunks: Vec<Vec<u8>>,
+            gate: Arc<tokio::sync::Notify>,
+        ) {
+            self.items.lock().unwrap().push(MockItem {
+                message_id,
+                info: Some(SourceInfo {
+                    size,
+                    file_name: None,
+                }),
+                good_chunks: chunks,
+                flood_once_at: None,
+                transport_fail_calls: 0,
+                gate: Some(gate),
+            });
         }
     }
 
@@ -542,6 +596,7 @@ mod tests {
                     good_chunks: Vec::new(),
                     flood_once_at: None,
                     transport_fail_calls: 0,
+                    gate: None,
                 });
             // The first `transport_fail_calls` calls yield only a Transport error
             // (simulates a network blip before any bytes flow).
@@ -563,6 +618,24 @@ mod tests {
                     self.flooded.lock().unwrap().insert(message_id);
                     items.truncate((i - skip).min(items.len()));
                     items.push(Err(SourceError::FloodWait(120)));
+                }
+            }
+            if let Some(gate) = item.gate {
+                // First chunk now, then one empty chunk held until the gate
+                // fires, then the rest — pacing the stream across an await
+                // point so tests can freeze mid-stream.
+                if !items.is_empty() {
+                    let rest: Vec<Result<Vec<u8>, SourceError>> = items.split_off(1);
+                    let gate_stream = futures::stream::once(async move {
+                        gate.notified().await;
+                        Ok::<Vec<u8>, SourceError>(Vec::new())
+                    });
+                    return Box::pin(
+                        futures::stream::iter(items)
+                            .chain(gate_stream)
+                            .chain(futures::stream::iter(rest)),
+                    )
+                        as Pin<Box<dyn futures::Stream<Item = Result<Vec<u8>, SourceError>> + Send>>;
                 }
             }
             Box::pin(futures::stream::iter(items))
@@ -681,6 +754,120 @@ mod tests {
         for entry in std::fs::read_dir(&f.dir).unwrap() {
             assert!(!entry.unwrap().path().to_string_lossy().ends_with(".part"));
         }
+    }
+
+    #[tokio::test]
+    async fn pause_item_blocks_its_download_until_resume() {
+        let f = fixture().await;
+        f.source.add(1, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        f.source.add(2, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        let dir = f.dir.clone();
+        let i1 = item(1, &dir);
+        let id1 = i1.id.clone();
+        f.queue.enqueue(i1);
+        f.queue.enqueue(item(2, &dir));
+        f.queue.pause_item(&id1);
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+
+        // Item 1 is individually paused: nothing completes while it waits.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            f.sink.count_matching(|e| matches!(e, DownloadEvent::Done { .. })),
+            0
+        );
+
+        f.queue.resume_item(&id1);
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Done { .. }), 2).await;
+        handle.abort();
+        // Serial queue: everything resumes and completes, in order.
+        let done_ids: Vec<String> = f
+            .sink
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                DownloadEvent::Done { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let pos1 = done_ids.iter().position(|id| *id == id1).unwrap();
+        assert_eq!(done_ids.len(), 2, "both items completed");
+        let pos2 = done_ids.iter().rposition(|id| *id != id1).unwrap();
+        assert!(pos1 < pos2, "item 1 resumed before item 2 finished");
+    }
+
+    #[tokio::test]
+    async fn pause_item_holds_an_inflight_stream_until_resume() {
+        let f = fixture().await;
+        let gate = Arc::new(tokio::sync::Notify::new());
+        f.source.add_gated(
+            1,
+            3 * CHUNK_SIZE as u64,
+            vec![
+                chunk(CHUNK_SIZE as usize),
+                chunk(CHUNK_SIZE as usize),
+                chunk(CHUNK_SIZE as usize),
+            ],
+            gate.clone(),
+        );
+        let dir = f.dir.clone();
+        let i1 = item(1, &dir);
+        let id1 = i1.id.clone();
+        f.queue.enqueue(i1);
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+
+        // First chunk lands; the gate holds the rest mid-stream.
+        wait_for(
+            &f.sink,
+            |e| matches!(e, DownloadEvent::Progress { .. }),
+            1,
+        )
+        .await;
+        // Pause while the stream is blocked on the gate, then release it: the
+        // paused item must not accept further bytes.
+        f.queue.pause_item(&id1);
+        gate.notify_one();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            f.sink.count_matching(|e| matches!(e, DownloadEvent::Done { .. })),
+            0
+        );
+        f.queue.resume_item(&id1);
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Done { .. }), 1).await;
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn cancel_releases_a_paused_item() {
+        let f = fixture().await;
+        f.source.add(1, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        f.source.add(2, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        let dir = f.dir.clone();
+        let i1 = item(1, &dir);
+        let id1 = i1.id.clone();
+        f.queue.enqueue(i1);
+        f.queue.enqueue(item(2, &dir));
+        f.queue.pause_item(&id1);
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        f.queue.cancel(&id1);
+        // Fail fast as cancelled; the queue keeps rolling to item 2.
+        wait_for(
+            &f.sink,
+            |e| matches!(e, DownloadEvent::Failed { error, .. } if error == "cancelled"),
+            1,
+        )
+        .await;
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Done { .. }), 1).await;
+        handle.abort();
+        assert_eq!(
+            f.sink.count_matching(|e| matches!(e, DownloadEvent::Done { .. })),
+            1,
+            "only item 2 completed"
+        );
     }
 
     #[tokio::test]

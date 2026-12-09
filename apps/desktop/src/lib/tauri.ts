@@ -32,6 +32,9 @@ export const testConnection = (api_base_url: string, bearer_key: string): Promis
 
 export const connectEngine = (): Promise<void> => invoke("connect_engine");
 
-export const pauseDownloads = (): Promise<void> => invoke("pause_downloads");
-export const resumeDownloads = (): Promise<void> => invoke("resume_downloads");
+export const pauseDownload = (id: string): Promise<void> => invoke("pause_download", { id });
+export const resumeDownload = (id: string): Promise<void> => invoke("resume_download", { id });
 export const cancelDownload = (id: string): Promise<void> => invoke("cancel_download", { id });
+
+export const revealInFolder = (path: string): Promise<void> => invoke("reveal_in_folder", { path });
+export const openFile = (path: string): Promise<void> => invoke("open_file", { path });

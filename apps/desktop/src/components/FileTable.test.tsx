@@ -1,0 +1,100 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { vi } from "vitest";
+import type { CatalogRow } from "../catalog";
+import { formatDate } from "../lib/format";
+import FileTable from "./FileTable";
+
+function makeRow(
+  overrides: Partial<CatalogRow["row"]> = {},
+  flags: { unavailable?: boolean; downloaded?: boolean } = {},
+): CatalogRow {
+  return {
+    row: {
+      id: "00000000-0000-0000-0000-000000000001",
+      chat_id: 1,
+      message_id: 1,
+      media_type: "photo",
+      file_unique_id: "uniq1",
+      file_name: "holiday.jpg",
+      mime_type: "image/jpeg",
+      file_size: 2 * 1024 * 1024,
+      media_group_id: null,
+      sender_user_id: null,
+      sender_name: "Ann",
+      caption: null,
+      message_date: "2026-01-02T03:04:05Z",
+      created_at: "2026-01-02T03:04:09Z",
+      updated_at: "2026-01-02T03:04:09Z",
+      ...overrides,
+    },
+    downloaded: false,
+    unavailable: false,
+    ...flags,
+  };
+}
+
+test("renders the five columns", () => {
+  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
+  for (const label of ["Type", "File name", "Size", "Created at", "Actions"]) {
+    expect(screen.getByText(label)).toBeInTheDocument();
+  }
+});
+
+test("row shows type dot, name, size, date", () => {
+  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
+  const nameCell = screen.getByText("holiday.jpg");
+  const row = nameCell.closest("tr")!;
+  const dot = row.querySelector<HTMLElement>("span.bg-emerald-400");
+  expect(dot).toBeInTheDocument();
+  // The dot must actually take space: inline-block, 8px square.
+  expect(dot!.className).toContain("inline-block");
+  expect(dot!.className).toContain("size-2");
+  expect(screen.getByText("2.0 MiB")).toBeInTheDocument();
+  expect(
+    screen.getByText(formatDate("2026-01-02T03:04:05Z")),
+  ).toBeInTheDocument();
+});
+
+test("download button calls onDownload with the row once", async () => {
+  const user = userEvent.setup();
+  const onDownload = vi.fn();
+  const r = makeRow();
+  render(<FileTable rows={[r]} onDownload={onDownload} />);
+  await user.click(screen.getByTitle("Download"));
+  expect(onDownload).toHaveBeenCalledTimes(1);
+  expect(onDownload).toHaveBeenCalledWith([r.row]);
+});
+
+test("unavailable row disables download and does not call onDownload", async () => {
+  const user = userEvent.setup();
+  const onDownload = vi.fn();
+  render(
+    <FileTable
+      rows={[makeRow({ file_name: "gone.mp4" }, { unavailable: true })]}
+      onDownload={onDownload}
+    />,
+  );
+  const btn = screen.getByTitle("Download");
+  // Disabled by the component (unavailable flag), not by the test.
+  expect(btn).toBeDisabled();
+  await user.click(btn);
+  expect(onDownload).not.toHaveBeenCalled();
+});
+
+test("file_name null falls back to file_unique_id", () => {
+  render(
+    <FileTable rows={[makeRow({ file_name: null, file_unique_id: "uid42" })]} onDownload={vi.fn()} />,
+  );
+  expect(screen.getByText("uid42")).toBeInTheDocument();
+});
+
+test("long names render in a truncating cell", () => {
+  render(
+    <FileTable
+      rows={[makeRow({ file_name: "long".repeat(120) + ".jpg" })]}
+      onDownload={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("long".repeat(120) + ".jpg").className).toContain("truncate");
+});

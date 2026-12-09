@@ -2,6 +2,7 @@ mod api;
 mod commands;
 mod dl_utils;
 mod downloader;
+mod reveal;
 mod resolver;
 mod session;
 mod settings;
@@ -88,7 +89,11 @@ pub fn run() {
             crate::commands::enqueue_download,
             crate::commands::pause_downloads,
             crate::commands::resume_downloads,
+            crate::commands::pause_download,
+            crate::commands::resume_download,
             crate::commands::cancel_download,
+            crate::commands::reveal_in_folder,
+            crate::commands::open_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

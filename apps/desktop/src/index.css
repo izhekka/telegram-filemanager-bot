@@ -131,3 +131,18 @@
     @apply font-sans;
     }
 }
+
+/* Native-app feel: no text selection chrome anywhere; text fields opt back
+   in so the search input and future settings fields stay editable. Unlayered
+   so nothing can override it; -webkit- prefix required by WKWebView (macOS
+   Tauri) — Lightning CSS does not add it automatically. */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}

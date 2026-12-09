@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
 interface Props {
@@ -21,12 +22,15 @@ export default function SearchBar({ onSearch }: Props) {
   }, [value]);
 
   return (
-    <Input
-      type="search"
-      placeholder="Search files and captions…"
-      className="w-full max-w-md"
-      value={value}
-      onChange={(e) => setValue(e.target.value)}
-    />
+    <div className="relative w-full">
+      <Search className="text-muted-foreground pointer-events-none absolute top-1/2 size-4 -translate-y-1/2" />
+      <Input
+        type="search"
+        placeholder="Search files and captions…"
+        className="h-8 w-full border-0 bg-transparent pl-8 text-sm"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+    </div>
   );
 }
