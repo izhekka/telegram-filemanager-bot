@@ -1,4 +1,9 @@
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import {
   connectEngine,
   getSettingsView,
@@ -49,45 +54,55 @@ export default function SettingsScreen({ onConfigured, onClose }: Props) {
   };
 
   return (
-    <main className="container">
-      <h1>TG Archive — Settings</h1>
-      <p className="muted">
-        Enter the API base URL of the team's deployed Media Archiver server and the
-        DESKTOP_API_KEY shared with you (via the team password manager).
-      </p>
-      <label>
-        API base URL
-        <input
-          type="text"
-          placeholder="https://your-app.vercel.app"
-          value={apiBaseUrl}
-          onChange={(e) => setApiBaseUrl(e.target.value)}
-        />
-      </label>
-      <label>
-        API key
-        <input
-          type="password"
-          value={bearerKey}
-          onChange={(e) => setBearerKey(e.target.value)}
-        />
-      </label>
-      <div className="actions">
-        <button onClick={() => void onTest()} disabled={busy}>
-          Test connection
-        </button>
-        {testState === "ok" && <span className="badge ok">✓</span>}
-        {testState === "fail" && <span className="badge unavail">✗ {testError}</span>}
-        <button onClick={() => void onSave()} disabled={busy}>
-          Save
-        </button>
-        {onClose && (
-          <button onClick={onClose} disabled={busy}>
-            Close
-          </button>
-        )}
-        {saveError && <span className="badge unavail">{saveError}</span>}
-      </div>
+    <main className="mx-auto max-w-xl flex flex-col gap-4 py-16">
+      <Card>
+        <CardHeader>
+          <CardTitle>TG Archive — Settings</CardTitle>
+          <CardDescription>
+            Enter the API base URL of the team's deployed Media Archiver server and the
+            DESKTOP_API_KEY shared with you (via the team password manager).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="api-base-url">API base URL</Label>
+            <Input
+              id="api-base-url"
+              type="text"
+              placeholder="https://your-app.vercel.app"
+              value={apiBaseUrl}
+              onChange={(e) => setApiBaseUrl(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="api-key">API key</Label>
+            <Input
+              id="api-key"
+              type="password"
+              value={bearerKey}
+              onChange={(e) => setBearerKey(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => void onTest()} disabled={busy}>
+              Test connection
+            </Button>
+            {testState === "ok" && <Badge>✓</Badge>}
+            {testState === "fail" && (
+              <Badge variant="destructive">✗ {testError}</Badge>
+            )}
+            <Button onClick={() => void onSave()} disabled={busy}>
+              Save
+            </Button>
+            {onClose && (
+              <Button variant="outline" onClick={onClose} disabled={busy}>
+                Close
+              </Button>
+            )}
+            {saveError && <Badge variant="destructive">{saveError}</Badge>}
+          </div>
+        </CardContent>
+      </Card>
     </main>
   );
 }
