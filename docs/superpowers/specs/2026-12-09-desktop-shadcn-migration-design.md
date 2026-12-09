@@ -1,7 +1,7 @@
 # Desktop UI migration to shadcn/ui — Design
 
 Date: 2026-12-09
-Status: awaiting user approval
+Status: awaiting user approval (committed bbfe378)
 
 ## Intent
 
