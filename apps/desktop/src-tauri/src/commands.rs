@@ -61,7 +61,9 @@ fn settings_pair(state: &AppState) -> Result<(String, String), String> {
     Ok((s.api_base_url.clone(), s.bearer_key.clone()))
 }
 
-#[tauri::command]
+// rename_all: the webview invokes with snake_case keys (src/lib/tauri.ts),
+// but Tauri 2's default arg matching is camelCase.
+#[tauri::command(rename_all = "snake_case")]
 pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -98,7 +100,7 @@ pub fn get_settings_view(
     Ok(json!({ "configured": configured, "api_base_url": base }))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn test_connection(api_base_url: String, bearer_key: String) -> Result<(), String> {
     let client = ArchiveClient::new(&api_base_url, &bearer_key).map_err(|e| e.to_string())?;
     client
