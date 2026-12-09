@@ -18,6 +18,20 @@ pub fn run() {
             use tauri::Manager;
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
+            // libsql (grammers' session storage) asserts on its first open that
+            // sqlite3_config(SQLITE_CONFIG_SERIALIZED) succeeds — which only
+            // holds while SQLite is still uninitialized. rusqlite (bundled) and
+            // libsql share the same sqlite3 C symbols, so whoever opens a
+            // database first wins the configuration; opening any rusqlite db
+            // first makes libsql panic with "incorrect threading configuration"
+            // (libsql 0.10 local/database.rs:323). Therefore warm the session
+            // storage up FIRST, before the state db below.
+            if let Err(e) = tauri::async_runtime::block_on(crate::session::open_or_create(
+                &crate::session::session_path(&app_data),
+            )) {
+                // Non-fatal: the engine connect flow retries and reports via UI.
+                eprintln!("[libsql warmup] failed: {e}");
+            }
             let db = std::sync::Arc::new(std::sync::Mutex::new(
                 crate::state::StateDb::open(&crate::state::db_path(&app_data))
                     .map_err(|e| format!("state db: {e}"))?,
@@ -44,6 +58,26 @@ pub fn run() {
                 engine: tokio::sync::Mutex::new(None),
             });
             Ok(())
+        })
+        .on_page_load(|webview, _payload| {
+            use tauri::Manager;
+            // Auto-connect the engine once the webview is up: a restart with
+            // saved settings must re-key MTProto (spec §4.3) instead of silently
+            // leaving the queue without a source. Settings errors surface in the
+            // settings screen; a failed auto-connect logs and degrades: the
+            // user can retry from ⚙ Settings.
+            let handle = webview.app_handle().clone();
+            if crate::settings::load_settings(&handle.path().app_data_dir().expect("app data dir"))
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::commands::connect_engine_flow(handle).await {
+                        eprintln!("[connect] auto-connect on launch failed: {e}");
+                    }
+                });
+            }
         })
         .invoke_handler(tauri::generate_handler![
             crate::commands::save_settings,

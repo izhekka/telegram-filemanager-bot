@@ -5,7 +5,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::{ArchiveClient, ListParams};
-use crate::downloader::{DownloadEvent, DownloadItem, EventSink, Queue};
+use crate::downloader::{DownloadEvent, DownloadItem, EventSink, Queue, Sleeper, SpaceProbe};
 use crate::session::{self, Engine, SessionViewAdapter};
 use crate::settings::{self, Settings};
 use crate::source::GrammersSource;
@@ -110,23 +110,56 @@ pub async fn test_connection(api_base_url: String, bearer_key: String) -> Result
         .map_err(|e| e.to_string())
 }
 
+// Runtime-generic so the mock-runtime dispatch test can exercise it.
 #[tauri::command]
-pub async fn connect_engine(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn connect_engine<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    connect_engine_flow(app).await
+}
+
+/// Connect the engine: fetch MTProto credentials from `/api/config`, open the
+/// session (bot sign-in), wire the download queue's source. Usable both from
+/// the settings screen and as the automatic connect on app launch.
+pub(crate) async fn connect_engine_flow<R: tauri::Runtime>(
+    app: AppHandle<R>,
+) -> Result<(), String> {
+    eprintln!("[connect] stage 1: start");
+    let state = app.state::<AppState>();
+    // Already connected (page-load can fire more than once): reuse it.
+    if state.engine.lock().await.is_some() {
+        eprintln!("[connect] stage 1: engine already connected; reusing");
+        return Ok(());
+    }
     let (base, key) = settings_pair(&state)?;
     let client = ArchiveClient::new(&base, &key).map_err(|e| e.to_string())?;
-    let cfg = client.get_config().await.map_err(|e| e.to_string())?;
+    let cfg = client.get_config().await.map_err(|e| {
+        eprintln!("[connect] stage 2 FAILED: /api/config -> {e}");
+        e.to_string()
+    })?;
+    eprintln!("[connect] stage 2: /api/config OK (api_id {})", cfg.api_id);
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let sess = session::open_or_create(&session::session_path(&app_data))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            eprintln!("[connect] stage 3 FAILED: session open -> {e}");
+            e.to_string()
+        })?;
+    eprintln!("[connect] stage 3: session file open OK");
     let engine = session::connect(cfg.api_id, &cfg.api_hash, &cfg.bot_token, sess.clone())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            eprintln!("[connect] stage 4 FAILED: bot auth/connect -> {e}");
+            e.to_string()
+        })?;
+    eprintln!("[connect] stage 5: engine connected; wiring queue");
     state.queue.set_source(Arc::new(GrammersSource {
         client: engine.client.clone(), // Client is Clone in grammers 0.12 (Arc inner)
         view: Arc::new(SessionViewAdapter(sess)),
     }));
     *state.engine.lock().await = Some(Arc::new(engine));
+    eprintln!("[connect] stage 6: DONE");
     Ok(())
 }
 
@@ -188,4 +221,106 @@ pub fn resume_downloads(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn cancel_download(state: State<'_, AppState>, id: String) {
     state.queue.cancel(&id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::time::Duration;
+    use tauri::Manager;
+
+    struct CountingSink(AtomicU8);
+    impl EventSink for CountingSink {
+        fn emit(&self, _e: &DownloadEvent) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    struct TestSleeper;
+    impl Sleeper for TestSleeper {
+        fn sleep<'a>(&'a self, _secs: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    struct TestSpace;
+    impl SpaceProbe for TestSpace {
+        fn free_bytes(&self, _dir: &std::path::Path) -> u64 {
+            u64::MAX
+        }
+    }
+
+    /// Mock-app dispatch test: `connect_engine` must actually EXECUTE when the
+    /// webview invokes it (regression for the async+borrowed-State dispatch gap
+    /// where the command never ran and the promise never settled). The flow is
+    /// pointed at a dead port so a working dispatch fails fast (connection
+    /// refused), while a non-running command makes the promise hang.
+    #[test]
+    fn connect_engine_body_runs_when_invoked() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![connect_engine])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(
+            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
+        ));
+        app.manage(AppState {
+            settings: Mutex::new(Some(Settings {
+                api_base_url: "http://127.0.0.1:1".into(), // dead port: fail fast
+                bearer_key: "k".into(),
+            })),
+            db: std::sync::Arc::clone(&db),
+            queue: Arc::new(Queue::new(
+                std::sync::Arc::clone(&db),
+                Arc::new(TestSleeper),
+                Arc::new(TestSpace),
+                Arc::new(CountingSink(AtomicU8::new(0))),
+            )),
+            engine: tokio::sync::Mutex::new(None),
+        });
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+
+        let (tx, rx) = std::sync::mpsc::sync_channel::<
+            std::result::Result<tauri::ipc::InvokeResponseBody, serde_json::Value>,
+        >(1);
+        std::thread::spawn(move || {
+            let res = tauri::test::get_ipc_response(
+                &webview,
+                tauri::webview::InvokeRequest {
+                    cmd: "connect_engine".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::default(),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            );
+            let _ = tx.send(res);
+        });
+        match rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Err(msg)) => {
+                // Dispatch works: the flow ran and failed fast at the dead URL.
+                let msg = msg.to_string();
+                assert!(
+                    msg.contains("network") || msg.contains("connection"),
+                    "unexpected error: {msg}"
+                );
+            }
+            Ok(Ok(_)) => panic!("unexpected success against a dead server"),
+            Err(_) => {
+                panic!(
+                    "connect_engine did not execute within 15s — async command \
+                     with borrowed State is not dispatching (the webview's \
+                     promise never settles, hence 'Save visually does nothing')"
+                );
+            }
+        }
+    }
 }
