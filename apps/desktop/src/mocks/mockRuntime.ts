@@ -231,6 +231,26 @@ export function installMockRuntime(): void {
           );
         case "get_settings_view":
           return Promise.resolve({ configured: true });
+        case "get_thumbnail": {
+          // Mirror the real command's answer shape: thumbable media types
+          // yield a tiny JPEG data URL; audio/voice yield null (negative).
+          const uid = args?.file_unique_id as string;
+          const row = MOCK_CATALOG.find((r) => r.row.file_unique_id === uid);
+          const thumbable = [
+            "photo",
+            "video",
+            "animation",
+            "video_note",
+            "sticker",
+            "document",
+          ];
+          if (row && thumbable.includes(row.row.media_type)) {
+            return Promise.resolve(
+              "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
+            );
+          }
+          return Promise.resolve(null);
+        }
         case "enqueue_download": {
           const queueId = `mock-${nextQueueId++}`;
           startFakeDownload(queueId, args.row as CatalogRow["row"]);

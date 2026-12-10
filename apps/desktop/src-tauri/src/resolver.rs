@@ -31,6 +31,35 @@ pub async fn resolve(view: &dyn SessionView, chat_id: i64) -> Result<Resolution,
     })
 }
 
+/// Resolve to a usable `PeerRef`, learning the access hash on a cache miss.
+///
+/// A session that has never seen an update from a chat has no hash for it;
+/// an ambient ref carries hash 0 and Telegram rejects it with
+/// CHANNEL_INVALID for bots (this broke thumb fetches AND downloads on
+/// fresh per-server sessions). `learn` bridges that gap:
+/// `client.resolve_peer(ambient_ref)` — `channels.getChannels` accepts
+/// hash 0 for chats the account is a member of, and its response is
+/// auto-cached into the session (grammers `auto_cache_peers`), so the
+/// re-lookup returns a usable ref.
+pub async fn resolve_or_learn<F, Fut>(
+    view: &dyn SessionView,
+    chat_id: i64,
+    learn: F,
+) -> Result<PeerRef, String>
+where
+    F: FnOnce(PeerRef) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let id = peer_from_chat_id(chat_id)?;
+    if let Some(r) = view.peer_ref(id).await {
+        return Ok(r);
+    }
+    learn(id.to_ambient_ref()).await?;
+    view.peer_ref(id)
+        .await
+        .ok_or_else(|| format!("peer unresolvable even after learning: {chat_id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +122,69 @@ mod tests {
             Resolution::Ambient(_)
         ));
         assert!(resolve(&FakeView { hit: true }, 0).await.is_err());
+    }
+
+    // --- resolve_or_learn (hash learning on cache miss) ---
+
+    /// Misses the first lookup, hits afterwards — models "learn populated
+    /// the session".
+    struct LearnOnceView(std::sync::atomic::AtomicUsize);
+
+    #[async_trait]
+    impl SessionView for LearnOnceView {
+        async fn peer_ref(&self, id: PeerId) -> Option<PeerRef> {
+            use std::sync::atomic::Ordering;
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                None
+            } else {
+                Some(id.to_ambient_ref())
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_or_learn_uses_cache_without_learning() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let learns = AtomicUsize::new(0);
+        let r = resolve_or_learn(&FakeView { hit: true }, -1001234567890, |_| {
+            learns.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        })
+        .await;
+        assert!(r.is_ok());
+        assert_eq!(learns.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn resolve_or_learn_learns_once_on_miss() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let learns = AtomicUsize::new(0);
+        let r = resolve_or_learn(&LearnOnceView(std::sync::atomic::AtomicUsize::new(0)), -1001234567890, |_| {
+            learns.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        })
+        .await;
+        assert!(r.is_ok(), "learn populated the session: {r:?}");
+        assert_eq!(learns.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn resolve_or_learn_fails_when_learning_fails() {
+        let r = resolve_or_learn(&FakeView { hit: false }, -1001234567890, |_| async {
+            Err("CHANNEL_INVALID".to_string())
+        })
+        .await;
+        assert!(r.is_err());
+    }
+
+    #[tokio::test]
+    async fn resolve_or_learn_fails_when_peer_still_missing_after_learn() {
+        // `learn` "succeeds" but the session still has no peer: unusable.
+        let r = resolve_or_learn(&FakeView { hit: false }, -1001234567890, |_| async {
+            Ok(())
+        })
+        .await;
+        assert!(r.is_err());
     }
 }

@@ -15,13 +15,16 @@ import { Download } from "lucide-react";
 interface Props {
   rows: CatalogRow[];
   onDownload: (rows: CatalogRow["row"][]) => void;
+  /** file_unique_id of the selected row (drives the Preview panel). */
+  selectedUniqueId: string | null;
+  onSelect: (row: CatalogRow) => void;
 }
 
 // Supabase-table-editor look on shadcn Table primitives: hairline cell grid
 // (vertical + horizontal), medium-weight muted header, sticky header and
 // right-stuck action column (ui/table.tsx drops the container overflow so
 // the main pane stays the sticky scrollport).
-export default function FileTable({ rows, onDownload }: Props) {
+export default function FileTable({ rows, onDownload, selectedUniqueId, onSelect }: Props) {
   return (
     <Table className="w-full text-xs">
       <TableHeader>
@@ -47,7 +50,10 @@ export default function FileTable({ rows, onDownload }: Props) {
         {rows.map((r) => (
           <TableRow
             key={r.row.id}
-            className="border-b border-border/50 hover:bg-accent/50"
+            onClick={() => onSelect(r)}
+            className={`border-b border-border/50 hover:bg-accent/50 ${
+              selectedUniqueId === r.row.file_unique_id ? "bg-accent" : ""
+            }`}
           >
             <TableCell className="w-10 px-2 py-1">
               <span
@@ -73,7 +79,11 @@ export default function FileTable({ rows, onDownload }: Props) {
                 title="Download"
                 aria-label="Download"
                 disabled={r.unavailable}
-                onClick={() => onDownload([r.row])}
+                onClick={(e) => {
+                  // A download click is not a selection click (row onClick).
+                  e.stopPropagation();
+                  onDownload([r.row]);
+                }}
               >
                 <Download className="size-3.5" />
               </Button>

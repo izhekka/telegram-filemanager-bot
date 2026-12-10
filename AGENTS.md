@@ -9,6 +9,7 @@ first — app-specific guides live there, not here.
 1. Speak in a simple language, be concise, don't overcomplicate sentences, use simple words.
 2. Be as much concise as possible, save output tokens.
 3. Always ask questions one-by-one with 2-3 option provided to select. Never present questions as a list.
+4. If a question gets no answer, hard stop — never decide by default. Re-ask or wait; only the owner's answer resolves it.
 
 ## Working mode: ponytail (always on)
 

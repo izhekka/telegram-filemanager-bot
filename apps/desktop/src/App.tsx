@@ -8,6 +8,7 @@ import FileTable from "./components/FileTable";
 import FilterBar from "./components/FilterBar";
 import FirstRunGate from "./components/FirstRunGate";
 import PaneResizer from "./components/PaneResizer";
+import PreviewPanel from "./components/PreviewPanel";
 import SearchBar from "./components/SearchBar";
 import ServerFormScreen from "./components/ServerFormScreen";
 import SortMenu from "./components/SortMenu";
@@ -38,6 +39,7 @@ function Main() {
 
   // --- catalog state ---
   const [rows, setRows] = useState<CatalogRow[]>([]);
+  const [selectedRow, setSelectedRow] = useState<CatalogRow | null>(null);
   const [q, setQ] = useState("");
   const [mediaType, setMediaType] = useState<string | null>(null);
   const [chosenDir, setChosenDir] = useState<string | null>(null);
@@ -145,6 +147,12 @@ function Main() {
         });
         if (superseded()) return;
         setRows(loaded);
+        // Selection survives a refresh only while the file is still listed.
+        setSelectedRow((cur) =>
+          cur && loaded.some((r) => r.row.file_unique_id === cur.row.file_unique_id)
+            ? cur
+            : null,
+        );
         // An error here is not "empty archive": surface it distinctly so key
         // rotation or server outages are visible instead of looking stale.
         setCatalogError(null);
@@ -152,6 +160,7 @@ function Main() {
         // Requirement 8: an unavailable server/chat leaves the panel empty.
         if (superseded()) return;
         setRows([]);
+        setSelectedRow(null);
         setCatalogError(String(e));
       } finally {
         // A superseded request must not clear the newer request's spinner.
@@ -200,6 +209,9 @@ function Main() {
   const onSelectChat = useCallback((serverId: string, chatId: number) => {
     setSelectedServerId(serverId);
     setSelectedChatId(chatId);
+    // The old row's chat_id/message_id mean a different message on another
+    // server (or another chat): the preview must never fetch it there.
+    setSelectedRow(null);
   }, []);
 
   const onEditServer = useCallback((id: string) => {
@@ -355,7 +367,12 @@ function Main() {
               {selectedServerId !== null && !loading && !catalogError && rows.length === 0 && (
                 <p className="text-muted-foreground">No files in the catalog yet.</p>
               )}
-              <FileTable rows={sortedRows} onDownload={(r) => void onDownload(r)} />
+              <FileTable
+                rows={sortedRows}
+                onDownload={(r) => void onDownload(r)}
+                selectedUniqueId={selectedRow?.row.file_unique_id ?? null}
+                onSelect={setSelectedRow}
+              />
             </div>
           )}
         </main>
@@ -368,9 +385,13 @@ function Main() {
           onDragEnd={() => setResizing(null)}
         />
       )}
-      <DownloadsAside open={downloadsOpen} width={downloadsWidth} sliding={resizing === "right"}>
-        <DownloadsPanel namesByUniqueId={namesByUniqueId} />
-      </DownloadsAside>
+      <DownloadsAside
+        open={downloadsOpen}
+        width={downloadsWidth}
+        sliding={resizing === "right"}
+        preview={<PreviewPanel serverId={selectedServerId} selected={selectedRow} />}
+        downloads={<DownloadsPanel namesByUniqueId={namesByUniqueId} />}
+      />
     </div>
   );
 }

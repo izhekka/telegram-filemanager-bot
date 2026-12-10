@@ -75,8 +75,9 @@ pub trait SpaceProbe: Send + Sync {
 }
 
 /// Resolves the download source for a server id at item-start time. The queue
-/// is serial, so the resolver is never called concurrently; a miss may connect
-/// lazily (MTProto engine per server).
+/// is serial, so this resolver is never called concurrently; `ensure_source`
+/// itself may be (thumbnail fetches bypass the queue) and serializes its own
+/// connects per server. A miss may connect lazily (MTProto engine per server).
 pub trait SourceResolver: Send + Sync {
     fn resolve<'a>(
         &'a self,

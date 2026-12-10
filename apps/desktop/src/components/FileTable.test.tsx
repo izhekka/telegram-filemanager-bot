@@ -35,14 +35,14 @@ function makeRow(
 }
 
 test("renders the five columns", () => {
-  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
+  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
   for (const label of ["Type", "File name", "Size", "Created at", "Actions"]) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
 });
 
 test("row shows type dot, name, size, date", () => {
-  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
+  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
   const nameCell = screen.getByText("holiday.jpg");
   const row = nameCell.closest("tr")!;
   const dot = row.querySelector<HTMLElement>("span.bg-dot-photo");
@@ -60,7 +60,7 @@ test("download button calls onDownload with the row once", async () => {
   const user = userEvent.setup();
   const onDownload = vi.fn();
   const r = makeRow();
-  render(<FileTable rows={[r]} onDownload={onDownload} />);
+  render(<FileTable rows={[r]} onDownload={onDownload} selectedUniqueId={null} onSelect={vi.fn()} />);
   await user.click(screen.getByTitle("Download"));
   expect(onDownload).toHaveBeenCalledTimes(1);
   expect(onDownload).toHaveBeenCalledWith([r.row]);
@@ -73,6 +73,8 @@ test("unavailable row disables download and does not call onDownload", async () 
     <FileTable
       rows={[makeRow({ file_name: "gone.mp4" }, { unavailable: true })]}
       onDownload={onDownload}
+      selectedUniqueId={null}
+      onSelect={vi.fn()}
     />,
   );
   const btn = screen.getByTitle("Download");
@@ -84,7 +86,7 @@ test("unavailable row disables download and does not call onDownload", async () 
 
 test("file_name null falls back to file_unique_id", () => {
   render(
-    <FileTable rows={[makeRow({ file_name: null, file_unique_id: "uid42" })]} onDownload={vi.fn()} />,
+    <FileTable rows={[makeRow({ file_name: null, file_unique_id: "uid42" })]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />,
   );
   expect(screen.getByText("uid42")).toBeInTheDocument();
 });
@@ -94,13 +96,51 @@ test("long names render in a truncating cell", () => {
     <FileTable
       rows={[makeRow({ file_name: "long".repeat(120) + ".jpg" })]}
       onDownload={vi.fn()}
+      selectedUniqueId={null}
+      onSelect={vi.fn()}
     />,
   );
   expect(screen.getByText("long".repeat(120) + ".jpg").className).toContain("truncate");
 });
 
 test("last row keeps its bottom hairline (registry TableBody must not strip it)", () => {
-  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} />);
+  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
   const tbody = document.querySelector("tbody")!;
   expect(tbody.className).toContain("[&_tr:last-child]:border-b");
+});
+
+test("clicking a row selects it (onSelect with the row)", async () => {
+  const user = userEvent.setup();
+  const onSelect = vi.fn();
+  render(
+    <FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={onSelect} />,
+  );
+  await user.click(screen.getByText("holiday.jpg"));
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  expect(onSelect.mock.calls[0][0].row.file_unique_id).toBe("uniq1");
+});
+
+test("the selected row renders the accent highlight", () => {
+  render(
+    <FileTable
+      rows={[makeRow()]}
+      onDownload={vi.fn()}
+      selectedUniqueId="uniq1"
+      onSelect={vi.fn()}
+    />,
+  );
+  const row = screen.getByText("holiday.jpg").closest("tr")!;
+  expect(row.className).toContain("bg-accent");
+});
+
+test("download-button click does not change selection", async () => {
+  const user = userEvent.setup();
+  const onSelect = vi.fn();
+  const onDownload = vi.fn();
+  render(
+    <FileTable rows={[makeRow()]} onDownload={onDownload} selectedUniqueId={null} onSelect={onSelect} />,
+  );
+  await user.click(screen.getByTitle("Download"));
+  expect(onDownload).toHaveBeenCalledTimes(1);
+  expect(onSelect).not.toHaveBeenCalled();
 });

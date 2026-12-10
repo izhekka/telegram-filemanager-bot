@@ -20,6 +20,25 @@ pub struct AppState {
     /// Connected MTProto engines keyed by server id. The wrapped Engine must
     /// stay alive: it holds the grammers updates receiver the runner writes to.
     pub engines: tokio::sync::Mutex<HashMap<String, Arc<ServerEngine>>>,
+    /// Per-server connect handshakes: concurrent `ensure_source` misses (a
+    /// thumb fetch racing a download) await the same mutex instead of both
+    /// opening the same session file. Insert-or-get via `connect_guard`.
+    pub connect_guards: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Session-scoped thumbnail memo: file_unique_id → data URL for thumbs
+    /// fetched this session (the disk cache answers for older ones).
+    pub thumbs_memo: Mutex<HashMap<String, String>>,
+}
+
+impl AppState {
+    /// The connect-guard mutex for `server_id` (insert-or-get; same Arc for
+    /// every caller of the same server so misses serialize on it).
+    pub fn connect_guard(&self, server_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guards = self.connect_guards.lock().unwrap();
+        guards
+            .entry(server_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
 }
 
 /// One server's live engine: the download source plus the engine kept alive.
@@ -214,9 +233,12 @@ fn connect_target_still_matches(
 }
 
 /// Ensure a connected engine for `server_id`, returning its download source.
-/// Fast path: engines-map hit (lock released before any await). Miss: look up
-/// the server's settings, fetch `/api/config`, open the per-server session,
-/// sign in, cache. The queue is serial, so this is never called concurrently.
+/// Fast path: engines-map hit (lock released before any await). Miss: the
+/// per-server connect guard serializes concurrent misses (a thumb fetch can
+/// race a download — the queue is no longer the only caller); after
+/// acquiring it, re-check the engines map (a racing connect may have cached
+/// the engine while we waited), then look up the server's settings, fetch
+/// `/api/config`, open the per-server session, sign in, cache.
 pub(crate) async fn ensure_source<R: tauri::Runtime>(
     app: &AppHandle<R>,
     server_id: &str,
@@ -229,6 +251,16 @@ pub(crate) async fn ensure_source<R: tauri::Runtime>(
         }
     }
     eprintln!("[connect] miss for {server_id}: connecting");
+    let connect_guard = state.connect_guard(server_id);
+    let _connect = connect_guard.lock().await;
+    {
+        // A racing miss may have finished the connect while we waited on the
+        // guard — never open the session a second time.
+        let engines = state.engines.lock().await;
+        if let Some(e) = engines.get(server_id) {
+            return Ok(e.source.clone());
+        }
+    }
     let (base, key) = {
         let guard = state.settings.lock().unwrap();
         let s = guard
@@ -310,6 +342,44 @@ impl<R: tauri::Runtime> crate::downloader::SourceResolver for EngineResolver<R> 
             Ok(s)
         })
     }
+}
+
+/// Thumbnail for the selected file, as a base64 data URL. `Ok(None)` = the
+/// media has no thumbnail (negative result, persisted as a `.none` marker);
+/// `Err` = transient failure (gone, flood, transport — retry on re-select).
+/// Flow (spec §Design): disk cache → none marker → session memo → fetch.
+/// Never touches the download queue; connects are serialized per server by
+/// `ensure_source`'s connect guard.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_thumbnail<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    server_id: String,
+    chat_id: i64,
+    message_id: i64,
+    file_unique_id: String,
+) -> Result<Option<String>, String> {
+    let state = app.state::<AppState>();
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = crate::thumbs::thumb_dir(&app_data);
+    // Hostile-server guard: the uid becomes a cache filename; never let it
+    // build a path outside the thumbnails dir (see `uid_is_safe`).
+    if !crate::thumbs::uid_is_safe(&file_unique_id) {
+        return Err("invalid file unique id".into());
+    }
+    if let Some(answer) = crate::thumbs::cached_answer(&dir, &state.thumbs_memo, &file_unique_id)
+    {
+        return answer;
+    }
+    let source = ensure_source(&app, &server_id).await?;
+    crate::thumbs::resolve_thumbnail(
+        &dir,
+        &state.thumbs_memo,
+        source.as_ref(),
+        chat_id,
+        message_id,
+        &file_unique_id,
+    )
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -500,6 +570,8 @@ mod tests {
                 Arc::new(DeadResolver),
             )),
             engines: tokio::sync::Mutex::new(HashMap::new()),
+            thumbs_memo: Mutex::new(HashMap::new()),
+            connect_guards: Mutex::new(HashMap::new()),
         });
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
@@ -572,6 +644,120 @@ mod tests {
         assert!(connect_target_still_matches(("u", "k"), None).is_err());
     }
 
+    /// Minimal AppState for the connect-guard tests (no Tauri app needed —
+    /// `connect_guard` is a plain method on the state struct).
+    fn guard_test_state() -> AppState {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            tauri::async_runtime::block_on(StateDb::open(&tmp.path().join("state.sqlite")))
+                .unwrap(),
+        );
+        AppState {
+            settings: Mutex::new(vec![]),
+            db: std::sync::Arc::clone(&db),
+            queue: Arc::new(Queue::new(
+                db,
+                Arc::new(TestSleeper),
+                Arc::new(TestSpace),
+                Arc::new(CountingSink(AtomicU8::new(0))),
+                Arc::new(DeadResolver),
+            )),
+            engines: tokio::sync::Mutex::new(HashMap::new()),
+            thumbs_memo: Mutex::new(HashMap::new()),
+            connect_guards: Mutex::new(HashMap::new()),
+        }
+    }
+
+    #[test]
+    fn connect_guard_same_arc_for_same_server() {
+        let state = guard_test_state();
+        let a = state.connect_guard("srv-a");
+        let b = state.connect_guard("srv-a");
+        assert!(Arc::ptr_eq(&a, &b));
+    }
+
+    #[test]
+    fn connect_guard_different_arc_per_server() {
+        let state = guard_test_state();
+        let a = state.connect_guard("srv-a");
+        let b = state.connect_guard("srv-b");
+        assert!(!Arc::ptr_eq(&a, &b));
+    }
+
+    /// Security regression test (review fix): a hostile/malfunctioning server
+    /// must not be able to point `file_unique_id` outside the thumbnails
+    /// cache — the command rejects it before any path is built or probed.
+    #[test]
+    fn get_thumbnail_rejects_traversal_uid() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![get_thumbnail])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            tauri::async_runtime::block_on(StateDb::open(&tmp.path().join("state.sqlite")))
+                .unwrap(),
+        );
+        app.manage(AppState {
+            settings: Mutex::new(vec![ServerEntry {
+                id: "srv-test".into(),
+                api_base_url: "http://127.0.0.1:1".into(),
+                bearer_key: "k".into(),
+            }]),
+            db: std::sync::Arc::clone(&db),
+            queue: Arc::new(Queue::new(
+                db,
+                Arc::new(TestSleeper),
+                Arc::new(TestSpace),
+                Arc::new(CountingSink(AtomicU8::new(0))),
+                Arc::new(DeadResolver),
+            )),
+            engines: tokio::sync::Mutex::new(HashMap::new()),
+            thumbs_memo: Mutex::new(HashMap::new()),
+            connect_guards: Mutex::new(HashMap::new()),
+        });
+        let webview = tauri::WebviewWindowBuilder::new(&app, "traversal", Default::default())
+            .build()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<
+            std::result::Result<tauri::ipc::InvokeResponseBody, serde_json::Value>,
+        >(1);
+        std::thread::spawn(move || {
+            let res = tauri::test::get_ipc_response(
+                &webview,
+                tauri::webview::InvokeRequest {
+                    cmd: "get_thumbnail".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(json!({
+                        "server_id": "srv-test",
+                        "chat_id": 1,
+                        "message_id": 1,
+                        "file_unique_id": "../../evil"
+                    })),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            );
+            let _ = tx.send(res);
+        });
+        match rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Err(msg)) => {
+                let msg = msg.to_string();
+                // The GUARD's message — not the arg-mapping error this test
+                // once masked: "invalid args `serverId` ..." (missing
+                // rename_all) also contains "invalid".
+                assert!(
+                    msg.contains("invalid file unique id"),
+                    "expected the traversal rejection, got: {msg}"
+                );
+            }
+            Ok(Ok(_)) => panic!("traversal uid must not resolve to a thumbnail"),
+            Err(_) => panic!("get_thumbnail did not execute within 15s"),
+        }
+    }
+
     /// Managed state for webview-shape tests: one server whose bearer key is a
     /// distinctive secret that must never appear in any response.
     async fn shape_test_app() -> tauri::App<tauri::test::MockRuntime> {
@@ -600,6 +786,8 @@ mod tests {
                 Arc::new(DeadResolver),
             )),
             engines: tokio::sync::Mutex::new(HashMap::new()),
+            thumbs_memo: Mutex::new(HashMap::new()),
+            connect_guards: Mutex::new(HashMap::new()),
         });
         app
     }

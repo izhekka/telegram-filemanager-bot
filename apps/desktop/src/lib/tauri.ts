@@ -77,3 +77,28 @@ export const cancelDownload = (id: string): Promise<void> => invoke("cancel_down
 
 export const revealInFolder = (path: string): Promise<void> => invoke("reveal_in_folder", { path });
 export const openFile = (path: string): Promise<void> => invoke("open_file", { path });
+
+/** The row fields the thumbnail fetch needs (see the `get_thumbnail` command). */
+export type ThumbTarget = Pick<
+  CatalogRow["row"],
+  "chat_id" | "message_id" | "file_unique_id"
+>;
+
+// In-flight dedupe keyed by file_unique_id: concurrent calls for the same
+// file (double-click, StrictMode double-effect) share one invoke; the entry
+// clears on settle so later calls fetch again — the Rust layer then answers
+// from its disk cache / markers / memo, so nothing re-downloads anyway.
+const thumbsInflight = new Map<string, Promise<string | null>>();
+
+export function getThumbnail(serverId: string, t: ThumbTarget): Promise<string | null> {
+  const pending = thumbsInflight.get(t.file_unique_id);
+  if (pending) return pending;
+  const p = invoke<string | null>("get_thumbnail", {
+    server_id: serverId,
+    chat_id: t.chat_id,
+    message_id: t.message_id,
+    file_unique_id: t.file_unique_id,
+  }).finally(() => thumbsInflight.delete(t.file_unique_id));
+  thumbsInflight.set(t.file_unique_id, p);
+  return p;
+}

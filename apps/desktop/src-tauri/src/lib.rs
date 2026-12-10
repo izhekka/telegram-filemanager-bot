@@ -8,6 +8,7 @@ mod session;
 mod settings;
 mod source;
 mod state;
+mod thumbs;
 mod types;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -57,6 +58,8 @@ pub fn run() {
                 db,
                 queue,
                 engines: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+                thumbs_memo: std::sync::Mutex::new(std::collections::HashMap::new()),
+                connect_guards: std::sync::Mutex::new(std::collections::HashMap::new()),
             });
             Ok(())
         })
@@ -70,6 +73,7 @@ pub fn run() {
             crate::commands::fetch_chats,
             crate::commands::probe_servers,
             crate::commands::load_catalog,
+            crate::commands::get_thumbnail,
             crate::commands::enqueue_download,
             crate::commands::pause_downloads,
             crate::commands::resume_downloads,

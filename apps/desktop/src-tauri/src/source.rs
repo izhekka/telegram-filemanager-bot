@@ -5,7 +5,7 @@ use grammers_client::Client;
 use grammers_client::sender::InvocationError;
 
 use crate::dl_utils::CHUNK_SIZE;
-use crate::resolver::{self, Resolution};
+use crate::resolver;
 use crate::session::SessionViewAdapter;
 
 #[derive(Debug, Clone)]
@@ -50,7 +50,7 @@ fn flood_seconds(text: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
-fn map_invoke_err(e: InvocationError) -> SourceError {
+pub(crate) fn map_invoke_err(e: InvocationError) -> SourceError {
     // Prefer the native RpcError{code: 420, value: Some(secs)} — the string
     // fallback only fires on real FLOOD_WAIT errors that bypass the struct path.
     // (Spec §4: flood-waits surface as code 420 with a seconds value.)
@@ -68,14 +68,22 @@ fn map_invoke_err(e: InvocationError) -> SourceError {
 }
 
 async fn resolve_peer(
+    client: &Client,
     view: &SessionViewAdapter,
     chat_id: i64,
 ) -> Result<grammers_session::types::PeerRef, SourceError> {
-    match resolver::resolve(view, chat_id).await {
-        Ok(Resolution::Cached(p)) => Ok(p),
-        Ok(Resolution::Ambient(p)) => Ok(p),
-        Err(e) => Err(SourceError::Transport(e)),
-    }
+    resolver::resolve_or_learn(view, chat_id, |ambient| {
+        let client = client.clone();
+        async move {
+            client
+                .resolve_peer(ambient)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(SourceError::Transport)
 }
 
 #[async_trait]
@@ -85,7 +93,7 @@ impl DownloadSource for GrammersSource {
         chat_id: i64,
         message_id: i64,
     ) -> Result<Option<SourceInfo>, SourceError> {
-        let peer = resolve_peer(&self.view, chat_id).await?;
+        let peer = resolve_peer(&self.client, &self.view, chat_id).await?;
         let messages = self
             .client
             .get_messages_by_id(peer, &[message_id as i32])
@@ -118,7 +126,7 @@ impl DownloadSource for GrammersSource {
         let client = self.client.clone();
         let view = self.view.clone();
         tokio::spawn(async move {
-            let peer = match resolve_peer(&view, chat_id).await {
+            let peer = match resolve_peer(&client, &view, chat_id).await {
                 Ok(p) => p,
                 Err(e) => {
                     let _ = tx.send(Err(e)).await;

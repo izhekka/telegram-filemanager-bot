@@ -28,6 +28,7 @@ vi.mock("./lib/tauri", () => ({
   cancelDownload: vi.fn(),
   revealInFolder: vi.fn(),
   openFile: vi.fn(),
+  getThumbnail: vi.fn(),
 }));
 const mocked = vi.mocked(tauri);
 
@@ -207,4 +208,71 @@ test("deleting the selected server clears the selection and the panel", async ()
   // No catalog load may reference the deleted server again.
   expect(callsFor("srv-1")).toHaveLength(srv1Calls);
   expect(screen.queryByText("alpha.local")).toBeNull(); // row gone
+});
+
+test("selecting a row fetches its thumbnail into the Preview panel", async () => {
+  const user = userEvent.setup();
+  const thumb = "data:image/jpeg;base64,thumb1";
+  mocked.loadCatalog.mockResolvedValue([rowFor("cat.jpg", -100111)]);
+  vi.mocked(tauri.getThumbnail).mockResolvedValue(thumb);
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team"));
+  await vi.waitFor(() => expect(screen.getByText("cat.jpg")).toBeInTheDocument());
+  await user.click(screen.getByText("cat.jpg"));
+  await vi.waitFor(() => expect(tauri.getThumbnail).toHaveBeenCalled());
+  const img = await screen.findByRole("img");
+  expect(img).toHaveAttribute("src", thumb);
+});
+
+test("a refresh that no longer lists the selected row clears the preview", async () => {
+  const user = userEvent.setup();
+  const thumb = "data:image/jpeg;base64,thumb2";
+  mocked.loadCatalog.mockResolvedValue([rowFor("cat.jpg", -100111)]);
+  vi.mocked(tauri.getThumbnail).mockResolvedValue(thumb);
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team"));
+  await vi.waitFor(() => expect(screen.getByText("cat.jpg")).toBeInTheDocument());
+  await user.click(screen.getByText("cat.jpg"));
+  await vi.waitFor(() => expect(screen.getByRole("img")).toBeInTheDocument());
+
+  // The row vanished from the catalog: the next refresh (window focus) must
+  // reset the selection, so the Preview returns to the hint — no stale fetch.
+  mocked.loadCatalog.mockResolvedValue([]);
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() =>
+    expect(screen.getByText("Select a file to preview")).toBeInTheDocument(),
+  );
+});
+
+test("switching to another server never fetches the old row's thumbnail there", async () => {
+  const user = userEvent.setup();
+  const thumb = "data:image/jpeg;base64,srv1thumb";
+  mocked.loadCatalog.mockImplementation((serverId: string) =>
+    serverId === "srv-1"
+      ? Promise.resolve([rowFor("cat.jpg", -100111)])
+      : Promise.resolve([rowFor("beta-file.pdf", -100333)]),
+  );
+  vi.mocked(tauri.getThumbnail).mockResolvedValue(thumb);
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team"));
+  await vi.waitFor(() => expect(screen.getByText("cat.jpg")).toBeInTheDocument());
+  await user.click(screen.getByText("cat.jpg"));
+  await vi.waitFor(() => expect(screen.getByRole("img")).toBeInTheDocument());
+
+  // Switch to server 2: the old row must never be fetched against srv-2's
+  // engine (its chat_id/message_id mean a different message there).
+  await user.click(screen.getByText("beta.local"));
+  await user.click(screen.getByText("Beta Group"));
+  await vi.waitFor(() => expect(screen.getByText("beta-file.pdf")).toBeInTheDocument());
+  await new Promise((r) => setTimeout(r, 20));
+  expect(tauri.getThumbnail).not.toHaveBeenCalledWith(
+    "srv-2",
+    expect.objectContaining({ file_unique_id: "uniq-cat.jpg" }),
+  );
 });
