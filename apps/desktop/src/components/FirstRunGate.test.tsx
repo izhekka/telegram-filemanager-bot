@@ -19,7 +19,7 @@ test("shows Loading… while getSettingsView is pending", () => {
 });
 
 test("configured → renders children", async () => {
-  mockedGet.mockResolvedValue({ configured: true, api_base_url: "https://x" });
+  mockedGet.mockResolvedValue({ configured: true });
   render(
     <FirstRunGate>
       <p>MAIN</p>
@@ -28,23 +28,23 @@ test("configured → renders children", async () => {
   expect(await screen.findByText("MAIN")).toBeInTheDocument();
 });
 
-test("not configured → renders SettingsScreen instead of children", async () => {
-  mockedGet.mockResolvedValue({ configured: false, api_base_url: null });
+test("not configured → renders the add-server form instead of children", async () => {
+  mockedGet.mockResolvedValue({ configured: false });
   render(
     <FirstRunGate>
       <p>MAIN</p>
     </FirstRunGate>,
   );
-  expect(await screen.findByText(/TG Archive — Settings/)).toBeInTheDocument();
+  expect(await screen.findByText(/Add server/)).toBeInTheDocument();
   expect(screen.queryByText("MAIN")).toBeNull();
 });
 
-test("getSettingsView rejection → SettingsScreen", async () => {
+test("getSettingsView rejection → the add-server form", async () => {
   mockedGet.mockRejectedValue("down");
   render(
     <FirstRunGate>
       <p>MAIN</p>
     </FirstRunGate>,
   );
-  expect(await screen.findByText(/TG Archive — Settings/)).toBeInTheDocument();
+  expect(await screen.findByText(/Add server/)).toBeInTheDocument();
 });

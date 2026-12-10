@@ -30,6 +30,15 @@ pub fn session_path(app_data: &Path) -> PathBuf {
     app_data.join("session.sqlite")
 }
 
+/// Per-server MTProto session file. Each server deployment has its own bot
+/// credentials, so sessions must never be shared across servers. The legacy
+/// unnamed `session.sqlite` (single-server era) is NOT adopted: bot sign-in is
+/// silent and automatic, so a fresh session costs nothing user-visible — the
+/// legacy file remains the libsql warmup db opened at app setup.
+pub fn session_path_for(app_data: &Path, server_id: &str) -> PathBuf {
+    app_data.join(format!("session-{server_id}.sqlite"))
+}
+
 /// Open the persisted session; a corrupt/unreadable file is deleted and reopened
 /// fresh (silent re-auth on next launch — spec §4.3).
 pub async fn open_or_create(path: &Path) -> Result<Arc<SqliteSession>, SessionError> {
@@ -91,6 +100,20 @@ impl SessionView for SessionViewAdapter {
     async fn peer_ref(&self, id: PeerId) -> Option<PeerRef> {
         // The session's lookup: a Result<Option<PeerRef>> flattened to Option.
         self.0.peer_ref(id).await.ok().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_path_for_names_per_server_file() {
+        let dir = Path::new("/tmp/appdata");
+        assert_eq!(
+            session_path_for(dir, "srv-1"),
+            dir.join("session-srv-1.sqlite")
+        );
     }
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { Loader2 } from "lucide-react";
-import AppSidebar from "./components/AppSidebar";
+import AppSidebar, { type ChatsState } from "./components/AppSidebar";
 import DownloadsAside from "./components/DownloadsAside";
 import DownloadsPanel from "./components/DownloadsPanel";
 import FileTable from "./components/FileTable";
@@ -8,19 +9,40 @@ import FilterBar from "./components/FilterBar";
 import FirstRunGate from "./components/FirstRunGate";
 import PaneResizer from "./components/PaneResizer";
 import SearchBar from "./components/SearchBar";
-import SettingsScreen from "./components/SettingsScreen";
+import ServerFormScreen from "./components/ServerFormScreen";
 import SortMenu from "./components/SortMenu";
 import { sortRows, type CatalogRow, type SortMode } from "./catalog";
-import { enqueueDownload, loadCatalog, openFolderDialog } from "./lib/tauri";
+import {
+  deleteServer,
+  enqueueDownload,
+  fetchChats,
+  listServers,
+  loadCatalog,
+  openFolderDialog,
+  probeServers,
+  type ChatRow,
+  type ServerInfo,
+} from "./lib/tauri";
+import { loadUiState, saveUiState } from "./lib/uiState";
 
 function Main() {
+  // --- left panel state (requirements 2-8) ---
+  const [servers, setServers] = useState<ServerInfo[]>([]);
+  const [statusById, setStatusById] = useState<Record<string, boolean | undefined>>({});
+  const [chatsByServer, setChatsByServer] = useState<ChatsState>({});
+  const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
+  const [selectedChatId, setSelectedChatId] = useState<number | null>(null);
+  const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const [formMode, setFormMode] = useState<null | "add" | "edit">(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // --- catalog state ---
   const [rows, setRows] = useState<CatalogRow[]>([]);
   const [q, setQ] = useState("");
   const [mediaType, setMediaType] = useState<string | null>(null);
   const [chosenDir, setChosenDir] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [downloadsOpen, setDownloadsOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(160);
@@ -32,35 +54,129 @@ function Main() {
   const sortedRows = useMemo(() => sortRows(rows, sortMode), [rows, sortMode]);
   const chosenDirRef = useRef(chosenDir);
   chosenDirRef.current = chosenDir;
+  const selectionRef = useRef({ serverId: selectedServerId, chatId: selectedChatId });
+  selectionRef.current = { serverId: selectedServerId, chatId: selectedChatId };
+  // Monotonic id of the newest catalog request (response-ordering guard).
+  const latestReqRef = useRef(0);
 
-  const refresh = useCallback(async (q: string, mediaType: string | null) => {
-    setLoading(true);
-    try {
-      setRows(await loadCatalog({ q: q || undefined, media_type: mediaType ?? undefined }));
-      // An error here is not "empty archive": surface it distinctly so key
-      // rotation or server outages are visible instead of looking stale.
-      setCatalogError(null);
-    } catch (e) {
-      setRows([]);
-      setCatalogError(String(e));
-    } finally {
-      setLoading(false);
-    }
+  const probe = useCallback(() => {
+    void probeServers()
+      .then((probes) =>
+        setStatusById(Object.fromEntries(probes.map((p) => [p.id, p.ok]))),
+      )
+      .catch(() => {
+        // Keep the last known statuses; the next probe retries.
+      });
   }, []);
 
-  // On mount, on q/mediaType change (SearchBar already debounces), on window
-  // focus, and on a 60s interval while visible (spec §Goals).
+  // Load servers + restore the persisted UI state (requirement 7), then probe.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    void listServers()
+      .then((ss) => {
+        setServers(ss);
+        const restored = loadUiState(ss.map((s) => s.id));
+        setSelectedServerId(restored.selectedServerId);
+        setSelectedChatId(restored.selectedChatId);
+        setExpandedIds(restored.expandedServerIds);
+        setSidebarWidth(restored.sidebarWidth);
+        setHydrated(true);
+      })
+      .catch(() => {
+        setServers([]);
+        setHydrated(true);
+      });
+    probe();
+  }, [probe]);
+
+  // Probe every 60s while visible (same cadence as the catalog refresh).
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) probe();
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [probe]);
+
+  // Persist the UI state on every change — but only after the initial restore,
+  // or the first render would wipe the stored state with defaults.
+  useEffect(() => {
+    if (!hydrated) return;
+    saveUiState({
+      selectedServerId,
+      selectedChatId,
+      expandedServerIds: expandedIds,
+      sidebarWidth,
+    });
+  }, [hydrated, selectedServerId, selectedChatId, expandedIds, sidebarWidth]);
+
+  // Fetch groups when a server is newly expanded (refetch on every expand).
+  const prevExpandedRef = useRef<string[]>([]);
+  useEffect(() => {
+    const prev = prevExpandedRef.current;
+    prevExpandedRef.current = expandedIds;
+    for (const id of expandedIds) {
+      if (prev.includes(id) && chatsByServer[id] !== undefined) continue;
+      setChatsByServer((m) => ({ ...m, [id]: "loading" }));
+      void fetchChats(id)
+        .then((chats: ChatRow[]) => setChatsByServer((m) => ({ ...m, [id]: chats })))
+        .catch(() => setChatsByServer((m) => ({ ...m, [id]: "failed" })));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandedIds]);
+
+  const refresh = useCallback(
+    async (sid: string | null, chatId: number | null, q: string, mediaType: string | null) => {
+      // Response-ordering guard: only the LATEST request may touch the panel.
+      // Overlapping loads (fast server/chat switches, the 60 s interval racing
+      // a selection change) would otherwise let a slow response populate the
+      // panel with another server's rows — or wipe it with a stale failure.
+      const reqId = ++latestReqRef.current;
+      if (sid === null) {
+        setRows([]);
+        return;
+      }
+      setLoading(true);
+      const superseded = () => reqId !== latestReqRef.current;
+      try {
+        const loaded = await loadCatalog(sid, {
+          q: q || undefined,
+          media_type: mediaType ?? undefined,
+          chat_id: chatId ?? undefined,
+        });
+        if (superseded()) return;
+        setRows(loaded);
+        // An error here is not "empty archive": surface it distinctly so key
+        // rotation or server outages are visible instead of looking stale.
+        setCatalogError(null);
+      } catch (e) {
+        // Requirement 8: an unavailable server/chat leaves the panel empty.
+        if (superseded()) return;
+        setRows([]);
+        setCatalogError(String(e));
+      } finally {
+        // A superseded request must not clear the newer request's spinner.
+        if (!superseded()) setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // On selection/q/mediaType change, on window focus, and on a 60s interval
+  // while visible (spec §Goals).
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
-    void refreshRef.current(q, mediaType);
-  }, [q, mediaType, refresh]);
+    void refreshRef.current(selectedServerId, selectedChatId, q, mediaType);
+  }, [selectedServerId, selectedChatId, q, mediaType, refresh]);
 
   useEffect(() => {
-    const onFocus = () => void refreshRef.current(q, mediaType);
+    const onFocus = () => {
+      const { serverId, chatId } = selectionRef.current;
+      void refreshRef.current(serverId, chatId, q, mediaType);
+    };
     window.addEventListener("focus", onFocus);
     const id = window.setInterval(() => {
-      if (!document.hidden) void refreshRef.current(q, mediaType);
+      if (!document.hidden) onFocus();
     }, 60_000);
     return () => {
       window.removeEventListener("focus", onFocus);
@@ -68,7 +184,80 @@ function Main() {
     };
   }, [q, mediaType]);
 
+  // --- left panel callbacks ---
+
+  // ZCode-projects interaction: a server row click ONLY toggles expansion.
+  // Server rows carry no selection — the selected chat implies its server
+  // (owner ruling: "clicking collapses or expands it, but the pill never stays").
+  const onServerRowClick = useCallback((id: string) => {
+    setExpandedIds((ids) =>
+      ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
+    );
+  }, []);
+
+  // Chat selection is sticky: re-clicking the active chat keeps it; only
+  // picking another chat (or deleting its server) changes it.
+  const onSelectChat = useCallback((serverId: string, chatId: number) => {
+    setSelectedServerId(serverId);
+    setSelectedChatId(chatId);
+  }, []);
+
+  const onEditServer = useCallback((id: string) => {
+    setEditingId(id);
+    setFormMode("edit");
+  }, []);
+
+  const onOpenAddServer = useCallback(() => {
+    setEditingId(null);
+    setFormMode("add");
+  }, []);
+
+  const onDeleteServer = useCallback(
+    (id: string) => {
+      void (async () => {
+        const yes = await ask("Remove this server from the list?", {
+          title: "Delete server",
+          kind: "warning",
+        });
+        if (!yes) return;
+        await deleteServer(id);
+        setServers((ss) => ss.filter((s) => s.id !== id));
+        setExpandedIds((ids) => ids.filter((x) => x !== id));
+        setChatsByServer((m) => {
+          const { [id]: _drop, ...rest } = m;
+          return rest;
+        });
+        if (selectionRef.current.serverId === id) {
+          setSelectedServerId(null);
+          setSelectedChatId(null);
+        }
+        probe();
+      })();
+    },
+    [probe],
+  );
+
+  // After add/edit: refresh the list, select the saved server, re-probe.
+  const onFormSaved = useCallback(
+    (id: string) => {
+      setFormMode(null);
+      setEditingId(null);
+      void listServers()
+        .then((ss) => {
+          setServers(ss);
+          setSelectedServerId(id);
+          setSelectedChatId(null);
+          setExpandedIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
+        })
+        .catch(() => probe());
+      probe();
+    },
+    [probe],
+  );
+
   const onDownload = useCallback(async (chosen: CatalogRow["row"][]) => {
+    const sid = selectionRef.current.serverId;
+    if (sid === null) return;
     let dir = chosenDirRef.current;
     if (dir === null) {
       dir = await openFolderDialog();
@@ -76,7 +265,7 @@ function Main() {
       setChosenDir(dir);
     }
     for (const row of chosen) {
-      await enqueueDownload(row, dir);
+      await enqueueDownload(sid, row, dir);
     }
   }, []);
 
@@ -86,16 +275,28 @@ function Main() {
       .map((r) => [r.row.file_unique_id, r.row.file_name as string]),
   );
 
-  if (showSettings) {
-    return (
-      <SettingsScreen
-        onConfigured={() => {
-          setShowSettings(false);
-          void refresh("", mediaType);
-        }}
-        onClose={() => setShowSettings(false)}
-      />
-    );
+  if (formMode !== null) {
+    const editing =
+      formMode === "edit" && editingId !== null
+        ? servers.find((s) => s.id === editingId)
+        : undefined;
+    if (formMode === "edit" && !editing) {
+      // The edited server vanished (deleted elsewhere): back to the list.
+      setFormMode(null);
+      setEditingId(null);
+    } else {
+      return (
+        <ServerFormScreen
+          mode={formMode}
+          server={editing}
+          onSaved={onFormSaved}
+          onClose={() => {
+            setFormMode(null);
+            setEditingId(null);
+          }}
+        />
+      );
+    }
   }
 
   return (
@@ -104,7 +305,17 @@ function Main() {
         collapsed={!sidebarOpen}
         width={sidebarWidth}
         sliding={resizing === "left"}
-        onOpenSettings={() => setShowSettings(true)}
+        servers={servers}
+        statusById={statusById}
+        chatsByServer={chatsByServer}
+        selectedServerId={selectedServerId}
+        selectedChatId={selectedChatId}
+        expandedIds={expandedIds}
+        onServerRowClick={onServerRowClick}
+        onSelectChat={onSelectChat}
+        onEditServer={onEditServer}
+        onDeleteServer={onDeleteServer}
+        onOpenAddServer={onOpenAddServer}
       />
       {sidebarOpen && (
         <PaneResizer
@@ -138,7 +349,10 @@ function Main() {
               {catalogError && (
                 <p className="text-muted-foreground">Connection failed: {catalogError}</p>
               )}
-              {!loading && !catalogError && rows.length === 0 && (
+              {selectedServerId === null && !catalogError && (
+                <p className="text-muted-foreground">Select a chat on the left.</p>
+              )}
+              {selectedServerId !== null && !loading && !catalogError && rows.length === 0 && (
                 <p className="text-muted-foreground">No files in the catalog yet.</p>
               )}
               <FileTable rows={sortedRows} onDownload={(r) => void onDownload(r)} />
@@ -161,7 +375,7 @@ function Main() {
   );
 }
 
-/** First-run gate: not configured => only the Settings screen renders. */
+/** First-run gate: no server configured => only the add-server form renders. */
 export default function App() {
   return (
     <FirstRunGate>

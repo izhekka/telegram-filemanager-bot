@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { getSettingsView } from "../lib/tauri";
-import SettingsScreen from "./SettingsScreen";
+import ServerFormScreen from "./ServerFormScreen";
 
 interface Props {
   children: ReactNode;
 }
 
+/** First-run gate: no server configured => only the add-server form renders. */
 export default function FirstRunGate({ children }: Props) {
   const [configured, setConfigured] = useState<boolean | null>(null);
 
@@ -31,7 +32,9 @@ export default function FirstRunGate({ children }: Props) {
     );
   }
   if (configured === false) {
-    return <SettingsScreen onConfigured={() => setConfigured(true)} />;
+    return (
+      <ServerFormScreen mode="add" onSaved={() => setConfigured(true)} />
+    );
   }
   return <>{children}</>;
 }

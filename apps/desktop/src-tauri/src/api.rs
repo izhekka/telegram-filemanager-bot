@@ -1,6 +1,6 @@
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::types::{ApiError, FilesResponse, TgConfig};
 
@@ -56,6 +56,16 @@ fn urlencode(s: &str) -> String {
     out
 }
 
+/// One row of `GET /api/chats` (group rows parent_id = 0, topic rows parent_id
+/// = the group's chat id). Timestamps arrive but are unused — serde ignores
+/// them on read; Serialize passes the row through to the webview.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ApiChatRow {
+    pub id: i64,
+    pub parent_id: i64,
+    pub name: Option<String>,
+}
+
 pub struct ArchiveClient {
     base: String,
     bearer: String,
@@ -68,10 +78,15 @@ impl ArchiveClient {
         if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
             return Err(ApiError::Network(format!("invalid base URL: {base_url}")));
         }
+        // 10s cap: a dead server must fail (status dot red) instead of hanging.
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|e| ApiError::Network(e.to_string()))?;
         Ok(ArchiveClient {
             base: trimmed.to_string(),
             bearer: bearer.to_string(),
-            http: reqwest::Client::new(),
+            http,
         })
     }
 
@@ -101,6 +116,15 @@ impl ArchiveClient {
 
     pub async fn list_files(&self, p: &ListParams) -> Result<FilesResponse, ApiError> {
         self.get_json(&format!("/api/files?{p}")).await
+    }
+
+    pub async fn list_chats(&self) -> Result<Vec<ApiChatRow>, ApiError> {
+        #[derive(serde::Deserialize)]
+        struct ChatsResponse {
+            data: Vec<ApiChatRow>,
+        }
+        let res: ChatsResponse = self.get_json("/api/chats").await?;
+        Ok(res.data)
     }
 
     pub async fn get_config(&self) -> Result<TgConfig, ApiError> {
@@ -264,5 +288,53 @@ mod tests {
             Err(ApiError::Network(_)) => {}
             other => panic!("expected Network, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn parses_a_chats_response() {
+        let routes = Router::new().route(
+            "/api/chats",
+            route_get(|| async move {
+                axum::Json(serde_json::json!({
+                    "data": [
+                        { "id": -100111, "parent_id": 0, "name": "Design Team",
+                          "created_at": "2026-12-10T00:00:00Z", "updated_at": "2026-12-10T00:00:00Z" },
+                        { "id": 42, "parent_id": -100111, "name": null,
+                          "created_at": "2026-12-10T00:00:00Z", "updated_at": "2026-12-10T00:00:00Z" }
+                    ]
+                }))
+            }),
+        );
+        let base = spawn_server(routes).await;
+        let client = ArchiveClient::new(&base, "k1").unwrap();
+        let chats = client.list_chats().await.unwrap();
+        assert_eq!(chats.len(), 2);
+        assert_eq!(chats[0].id, -100111);
+        assert_eq!(chats[0].parent_id, 0);
+        assert_eq!(chats[0].name.as_deref(), Some("Design Team"));
+        // Topic row: timestamp fields are ignored by serde, null name survives.
+        assert_eq!(chats[1].parent_id, -100111);
+        assert!(chats[1].name.is_none());
+    }
+
+    #[tokio::test]
+    async fn chats_401_maps_to_unauthorized() {
+        let routes = Router::new().route(
+            "/api/chats",
+            route_get(|| async {
+                (
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    axum::Json(serde_json::json!({
+                        "error": { "code": "unauthorized", "message": "no" }
+                    })),
+                )
+            }),
+        );
+        let base = spawn_server(routes).await;
+        let client = ArchiveClient::new(&base, "k1").unwrap();
+        assert!(matches!(
+            client.list_chats().await,
+            Err(ApiError::Unauthorized)
+        ));
     }
 }

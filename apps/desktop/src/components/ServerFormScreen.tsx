@@ -5,19 +5,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
-  connectEngine,
-  getSettingsView,
-  saveSettings,
+  addServer,
   testConnection,
+  updateServer,
 } from "../lib/tauri";
 
 interface Props {
-  onConfigured: (view: { configured: boolean; api_base_url: string | null }) => void;
+  mode: "add" | "edit";
+  /** Edit mode: the server being edited (URL prefilled). */
+  server?: { id: string; api_base_url: string };
+  /** Saved: add → the new server id; edit → the edited server id. */
+  onSaved: (id: string) => void;
   onClose?: () => void; // re-entry from the main UI: cancel without saving
 }
 
-export default function SettingsScreen({ onConfigured, onClose }: Props) {
-  const [apiBaseUrl, setApiBaseUrl] = useState("");
+/** Add/edit a server: API base URL + DESKTOP_API_KEY. In edit mode a blank
+ * key keeps the existing one. */
+export default function ServerFormScreen({ mode, server, onSaved, onClose }: Props) {
+  const [apiBaseUrl, setApiBaseUrl] = useState(server?.api_base_url ?? "");
   const [bearerKey, setBearerKey] = useState("");
   const [testState, setTestState] = useState<"idle" | "ok" | "fail">("idle");
   const [testError, setTestError] = useState<string | null>(null);
@@ -43,9 +48,15 @@ export default function SettingsScreen({ onConfigured, onClose }: Props) {
     setBusy(true);
     setSaveError(null);
     try {
-      await saveSettings(apiBaseUrl, bearerKey);
-      await connectEngine();
-      onConfigured(await getSettingsView());
+      const id =
+        mode === "add"
+          ? (await addServer(apiBaseUrl, bearerKey)).id
+          : await updateServer(
+              server!.id,
+              apiBaseUrl,
+              bearerKey.trim() === "" ? undefined : bearerKey,
+            ).then(() => server!.id);
+      onSaved(id);
     } catch (e) {
       setSaveError(String(e));
     } finally {
@@ -57,10 +68,12 @@ export default function SettingsScreen({ onConfigured, onClose }: Props) {
     <main className="mx-auto max-w-xl flex flex-col gap-4 py-16">
       <Card>
         <CardHeader>
-          <CardTitle>TG Archive — Settings</CardTitle>
+          <CardTitle>TG Archive — {mode === "add" ? "Add server" : "Edit server"}</CardTitle>
           <CardDescription>
             Enter the API base URL of the team's deployed Media Archiver server and the
             DESKTOP_API_KEY shared with you (via the team password manager).
+            {mode === "edit" &&
+              " Leave the key blank to keep the server's current key."}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -79,6 +92,7 @@ export default function SettingsScreen({ onConfigured, onClose }: Props) {
             <Input
               id="api-key"
               type="password"
+              placeholder={mode === "edit" ? "Leave blank to keep the current key" : undefined}
               value={bearerKey}
               onChange={(e) => setBearerKey(e.target.value)}
             />

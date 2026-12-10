@@ -27,6 +27,10 @@ fn backoff_secs(attempt: u32) -> u64 {
 #[derive(Debug, Clone)]
 pub struct DownloadItem {
     pub id: String, // uuid v4
+    /// Which server the row came from: the queue resolves the download source
+    /// per item at process time (Telegram file ids are bot-scoped, so bytes
+    /// must come from the row's own server's engine).
+    pub server_id: String,
     pub row: MediaFileRow,
     pub dir: PathBuf,
 }
@@ -70,10 +74,22 @@ pub trait SpaceProbe: Send + Sync {
     fn free_bytes(&self, dir: &std::path::Path) -> u64;
 }
 
+/// Resolves the download source for a server id at item-start time. The queue
+/// is serial, so the resolver is never called concurrently; a miss may connect
+/// lazily (MTProto engine per server).
+pub trait SourceResolver: Send + Sync {
+    fn resolve<'a>(
+        &'a self,
+        server_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Arc<dyn DownloadSource>, String>> + Send + 'a>,
+    >;
+}
+
 pub struct Queue {
     tx: tokio::sync::mpsc::Sender<DownloadItem>,
     rx: Mutex<Option<tokio::sync::mpsc::Receiver<DownloadItem>>>,
-    source: Mutex<Option<Arc<dyn DownloadSource>>>,
+    resolver: Arc<dyn SourceResolver>,
     state: Arc<Mutex<StateDb>>,
     sleeper: Arc<dyn Sleeper>,
     space: Arc<dyn SpaceProbe>,
@@ -92,12 +108,13 @@ impl Queue {
         sleeper: Arc<dyn Sleeper>,
         space: Arc<dyn SpaceProbe>,
         sink: Arc<dyn EventSink>,
+        resolver: Arc<dyn SourceResolver>,
     ) -> Queue {
         let (tx, rx) = tokio::sync::mpsc::channel(1024);
         Queue {
             tx,
             rx: Mutex::new(Some(rx)),
-            source: Mutex::new(None),
+            resolver,
             state,
             sleeper,
             space,
@@ -107,9 +124,6 @@ impl Queue {
             cancelled: Mutex::new(HashSet::new()),
             current: Mutex::new(None),
         }
-    }
-    pub fn set_source(&self, source: Arc<dyn DownloadSource>) {
-        *self.source.lock().unwrap() = Some(source);
     }
     pub fn enqueue(&self, item: DownloadItem) -> String {
         let id = item.id.clone();
@@ -197,13 +211,12 @@ impl Queue {
             });
         };
 
-        let source = match self.source.lock().unwrap().clone() {
-            Some(s) => s,
-            None => {
-                fail(
-                    &id,
-                    "no download source configured (engine not connected)".into(),
-                );
+        // Resolve this item's download source (serial queue: the resolver is
+        // never called concurrently). A failure fails only this item.
+        let source = match self.resolver.resolve(&item.server_id).await {
+            Ok(s) => s,
+            Err(e) => {
+                fail(&id, format!("engine unavailable: {e}"));
                 *self.current.lock().unwrap() = None;
                 return;
             }
@@ -639,6 +652,39 @@ mod tests {
         }
     }
 
+    // ---------- resolver doubles ----------
+
+    struct FixedResolver(Arc<MockSource>);
+    impl SourceResolver for FixedResolver {
+        fn resolve<'a>(
+            &'a self,
+            _server_id: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn DownloadSource>, String>> + Send + 'a>>
+        {
+            let s: Arc<dyn DownloadSource> = self.0.clone();
+            Box::pin(std::future::ready(Ok(s)))
+        }
+    }
+
+    /// Routes by server id; unknown ids fail the item with the reason.
+    struct MapResolver(std::collections::HashMap<String, Arc<MockSource>>);
+    impl SourceResolver for MapResolver {
+        fn resolve<'a>(
+            &'a self,
+            server_id: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn DownloadSource>, String>> + Send + 'a>>
+        {
+            let res: Result<Arc<dyn DownloadSource>, String> = match self.0.get(server_id) {
+                Some(s) => {
+                    let s: Arc<dyn DownloadSource> = s.clone();
+                    Ok(s)
+                }
+                None => Err(format!("no engine for {server_id}")),
+            };
+            Box::pin(std::future::ready(res))
+        }
+    }
+
     // ---------- helpers ----------
 
     fn row(message_id: i64, file_name: &str) -> MediaFileRow {
@@ -661,12 +707,17 @@ mod tests {
         }
     }
 
-    fn item(message_id: i64, dir: &Path) -> DownloadItem {
+    fn item_on(server_id: &str, message_id: i64, dir: &Path) -> DownloadItem {
         DownloadItem {
             id: uuid::Uuid::new_v4().to_string(),
+            server_id: server_id.to_string(),
             row: row(message_id, "clip.mp4"),
             dir: dir.to_path_buf(),
         }
+    }
+
+    fn item(message_id: i64, dir: &Path) -> DownloadItem {
+        item_on("a", message_id, dir)
     }
 
     fn chunk(n_bytes: usize) -> Vec<u8> {
@@ -708,8 +759,8 @@ mod tests {
             sleeper.clone(),
             Arc::new(MockSpace(u64::MAX)),
             sink.clone(),
+            Arc::new(FixedResolver(source.clone())),
         ));
-        queue.set_source(source.clone());
         Fixture {
             _tmp: tmp,
             dir,
@@ -1027,8 +1078,8 @@ mod tests {
             Arc::new(InstantSleeper::new()),
             Arc::new(MockSpace(500_000)), // < size + 10%
             sink.clone(),
+            Arc::new(FixedResolver(source.clone())),
         ));
-        queue.set_source(source.clone());
         queue.enqueue(item(1, &dir));
         let q = queue.clone();
         let handle = tokio::spawn(async move { q.run().await });
@@ -1082,5 +1133,101 @@ mod tests {
             1
         );
         assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn items_route_to_their_own_servers_source() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Mutex::new(
+            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
+        ));
+        let sink = Arc::new(VecSink::new());
+        let src_a = Arc::new(MockSource::new());
+        let src_b = Arc::new(MockSource::new());
+        // Distinct byte markers: a file's contents prove which server's source
+        // produced it (fetch_calls alone can't tell interleaving apart).
+        src_a.add(1, CHUNK_SIZE as u64, vec![vec![1u8; CHUNK_SIZE as usize]], None);
+        src_a.add(2, CHUNK_SIZE as u64, vec![vec![1u8; CHUNK_SIZE as usize]], None);
+        src_b.add(1, CHUNK_SIZE as u64, vec![vec![2u8; CHUNK_SIZE as usize]], None);
+        let mut map = std::collections::HashMap::new();
+        map.insert("a".to_string(), src_a.clone());
+        map.insert("b".to_string(), src_b.clone());
+        let queue = Arc::new(Queue::new(
+            db,
+            Arc::new(InstantSleeper::new()),
+            Arc::new(MockSpace(u64::MAX)),
+            sink.clone(),
+            Arc::new(MapResolver(map)),
+        ));
+        // Interleaved: the last-resolved source must never bleed into the
+        // next item (the enqueue-time-swap bug this pins).
+        queue.enqueue(item_on("a", 1, &dir));
+        queue.enqueue(item_on("b", 1, &dir));
+        queue.enqueue(item_on("a", 2, &dir));
+        let q = queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&sink, |e| matches!(e, DownloadEvent::Done { .. }), 3).await;
+        handle.abort();
+        // Every fetch hit its own server's source.
+        assert_eq!(src_a.fetch_calls.lock().unwrap().clone(), vec![1, 2]);
+        assert_eq!(src_b.fetch_calls.lock().unwrap().clone(), vec![1]);
+        // Byte provenance: two a-marker files, one b-marker file.
+        let (mut ones, mut twos) = (0, 0);
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            match bytes[0] {
+                1 => ones += 1,
+                2 => twos += 1,
+                _ => {}
+            }
+        }
+        assert_eq!((ones, twos), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn resolver_error_fails_only_that_item() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Mutex::new(
+            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
+        ));
+        let sink = Arc::new(VecSink::new());
+        let src_a = Arc::new(MockSource::new());
+        src_a.add(2, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        let mut map = std::collections::HashMap::new();
+        map.insert("a".to_string(), src_a.clone());
+        let queue = Arc::new(Queue::new(
+            db,
+            Arc::new(InstantSleeper::new()),
+            Arc::new(MockSpace(u64::MAX)),
+            sink.clone(),
+            Arc::new(MapResolver(map)),
+        ));
+        queue.enqueue(item_on("bad", 1, &dir)); // no engine for this server
+        queue.enqueue(item_on("a", 2, &dir));
+        let q = queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&sink, |e| matches!(e, DownloadEvent::Failed { .. }), 1).await;
+        wait_for(&sink, |e| matches!(e, DownloadEvent::Done { .. }), 1).await;
+        handle.abort();
+        assert!(
+            f_events_contains(&sink, "no engine for bad"),
+            "failure carries the resolver's reason"
+        );
+        assert_eq!(
+            sink.count_matching(|e| matches!(e, DownloadEvent::Done { .. })),
+            1,
+            "the next item still downloads"
+        );
+    }
+
+    fn f_events_contains(sink: &Arc<VecSink>, needle: &str) -> bool {
+        sink.events().iter().any(|e| match e {
+            DownloadEvent::Failed { error, .. } => error.contains(needle),
+            _ => false,
+        })
     }
 }

@@ -3,10 +3,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Settings {
+/// One configured Media Archiver server. The bearer key never leaves Rust.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerEntry {
+    pub id: String,
     pub api_base_url: String,
     pub bearer_key: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Settings {
+    pub servers: Vec<ServerEntry>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -21,7 +28,7 @@ pub enum SettingsError {
     Serde(#[from] serde_json::Error),
 }
 
-impl Settings {
+impl ServerEntry {
     pub fn validate(&self) -> Result<(), SettingsError> {
         let base = self.api_base_url.trim();
         let scheme_ok = base.starts_with("http://") || base.starts_with("https://");
@@ -40,6 +47,15 @@ impl Settings {
     }
 }
 
+impl Settings {
+    pub fn validate(&self) -> Result<(), SettingsError> {
+        for s in &self.servers {
+            s.validate()?;
+        }
+        Ok(())
+    }
+}
+
 pub fn settings_path(app_data: &Path) -> PathBuf {
     app_data.join("settings.json")
 }
@@ -50,8 +66,30 @@ pub fn load_settings(app_data: &Path) -> Result<Option<Settings>, SettingsError>
         return Ok(None);
     }
     let raw = fs::read_to_string(&path)?;
-    let s: Settings = serde_json::from_str(&raw)?;
-    Ok(Some(s))
+    match serde_json::from_str::<Settings>(&raw) {
+        Ok(s) => Ok(Some(s)),
+        // Legacy single-server shape: wrap into one entry and persist the new
+        // shape so the migration sticks across restarts.
+        Err(_) => {
+            let old: LegacySettings = serde_json::from_str(&raw)?;
+            let s = Settings {
+                servers: vec![ServerEntry {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    api_base_url: old.api_base_url,
+                    bearer_key: old.bearer_key,
+                }],
+            };
+            save_settings(app_data, &s)?;
+            Ok(Some(s))
+        }
+    }
+}
+
+/// Pre-multi-server settings.json shape (one `{api_base_url, bearer_key}` pair).
+#[derive(Debug, Deserialize)]
+struct LegacySettings {
+    api_base_url: String,
+    bearer_key: String,
 }
 
 pub fn save_settings(app_data: &Path, s: &Settings) -> Result<(), SettingsError> {
@@ -83,11 +121,18 @@ mod tests {
         (dir, path)
     }
 
+    fn entry(url: &str, key: &str) -> ServerEntry {
+        ServerEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            api_base_url: url.into(),
+            bearer_key: key.into(),
+        }
+    }
+
     #[test]
     fn validate_rejects_garbage_url_and_empty_key() {
         let s = Settings {
-            api_base_url: "not a url".into(),
-            bearer_key: "".into(),
+            servers: vec![entry("not a url", "")],
         };
         assert!(matches!(
             s.validate(),
@@ -98,10 +143,17 @@ mod tests {
     #[test]
     fn validate_accepts_https_base_url() {
         let s = Settings {
-            api_base_url: "https://tg.example.com".into(),
-            bearer_key: "k".into(),
+            servers: vec![entry("https://tg.example.com", "k")],
         };
         assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_bad_entry_inside_list() {
+        let s = Settings {
+            servers: vec![entry("https://tg.example.com", "k"), entry("nope", "k2")],
+        };
+        assert!(matches!(s.validate(), Err(SettingsError::InvalidUrl)));
     }
 
     #[test]
@@ -111,16 +163,41 @@ mod tests {
     }
 
     #[test]
+    fn legacy_file_is_wrapped_into_one_entry_and_rewritten() {
+        let (_t, dir) = app_data();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            settings_path(&dir),
+            r#"{"api_base_url": "https://old.example.com", "bearer_key": "k1"}"#,
+        )
+        .unwrap();
+        let loaded = load_settings(&dir).unwrap().unwrap();
+        assert_eq!(loaded.servers.len(), 1);
+        assert_eq!(loaded.servers[0].api_base_url, "https://old.example.com");
+        assert_eq!(loaded.servers[0].bearer_key, "k1");
+        assert!(!loaded.servers[0].id.is_empty());
+        // The file was rewritten in the new shape (persistent migration).
+        let raw = fs::read_to_string(settings_path(&dir)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(v.get("servers").is_some());
+        assert_eq!(v["servers"][0]["api_base_url"], "https://old.example.com");
+    }
+
+    #[test]
     fn save_then_load_roundtrips() {
         let (_t, dir) = app_data();
         let s = Settings {
-            api_base_url: "https://tg.example.com".into(),
-            bearer_key: "key123".into(),
+            servers: vec![
+                entry("https://tg.example.com", "key123"),
+                entry("https://other.example.com", "key456"),
+            ],
         };
         save_settings(&dir, &s).unwrap();
         let loaded = load_settings(&dir).unwrap().unwrap();
-        assert_eq!(loaded.api_base_url, "https://tg.example.com");
-        assert_eq!(loaded.bearer_key, "key123");
+        assert_eq!(loaded.servers.len(), 2);
+        assert_eq!(loaded.servers[0].api_base_url, "https://tg.example.com");
+        assert_eq!(loaded.servers[0].bearer_key, "key123");
+        assert_eq!(loaded.servers[1].bearer_key, "key456");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

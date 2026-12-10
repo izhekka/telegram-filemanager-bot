@@ -1,0 +1,61 @@
+import { loadUiState, saveUiState, type UiState } from "./uiState";
+
+beforeEach(() => localStorage.clear());
+
+test("round-trips the ui state", () => {
+  const state: UiState = {
+    selectedServerId: "srv-1",
+    selectedChatId: -100111,
+    expandedServerIds: ["srv-1", "srv-2"],
+    sidebarWidth: 220,
+  };
+  saveUiState(state);
+  expect(loadUiState(["srv-1", "srv-2"])).toEqual(state);
+});
+
+test("missing key → defaults", () => {
+  expect(loadUiState(["srv-1"])).toEqual({
+    selectedServerId: null,
+    selectedChatId: null,
+    expandedServerIds: [],
+    sidebarWidth: 160,
+  });
+});
+
+test("corrupt JSON → defaults", () => {
+  localStorage.setItem("tgarchive-ui-state-v1", "{oops");
+  expect(loadUiState(["srv-1"])).toEqual({
+    selectedServerId: null,
+    selectedChatId: null,
+    expandedServerIds: [],
+    sidebarWidth: 160,
+  });
+});
+
+test("non-object JSON → defaults", () => {
+  localStorage.setItem("tgarchive-ui-state-v1", "42");
+  expect(loadUiState(["srv-1"]).selectedServerId).toBeNull();
+});
+
+test("dangling server ids are dropped on restore — and the chat with them", () => {
+  saveUiState({
+    selectedServerId: "gone",
+    selectedChatId: -100111,
+    expandedServerIds: ["gone", "srv-1"],
+    sidebarWidth: 160,
+  });
+  expect(loadUiState(["srv-1"])).toEqual({
+    selectedServerId: null,
+    selectedChatId: null,
+    expandedServerIds: ["srv-1"],
+    sidebarWidth: 160,
+  });
+});
+
+test("non-string expansion entries are dropped", () => {
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({ selectedServerId: "srv-1", expandedServerIds: [1, "srv-1"] }),
+  );
+  expect(loadUiState(["srv-1"]).expandedServerIds).toEqual(["srv-1"]);
+});

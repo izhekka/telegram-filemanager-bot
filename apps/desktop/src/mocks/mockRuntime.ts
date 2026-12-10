@@ -39,7 +39,7 @@ const SPECS: MockRowSpec[] = [
 const MOCK_CATALOG: CatalogRow[] = SPECS.map((s, i) => ({
   row: {
     id: `00000000-0000-4000-8000-00000000000${(i + 1).toString().padStart(2, "0")}`,
-    chat_id: 42,
+    chat_id: i < 6 ? -100111 : -100222,
     message_id: 1000 + i,
     media_type: s.media_type,
     file_unique_id: `mock-uniq-${i + 1}`,
@@ -58,12 +58,42 @@ const MOCK_CATALOG: CatalogRow[] = SPECS.map((s, i) => ({
   unavailable: false,
 }));
 
+// --- fake servers (two: one green, one red) -------------------------------
+
+interface MockServer {
+  id: string;
+  api_base_url: string;
+  ok: boolean;
+}
+
+const servers: MockServer[] = [
+  { id: "srv-1", api_base_url: "https://alpha.local", ok: true },
+  { id: "srv-2", api_base_url: "https://beta.local", ok: false },
+];
+let nextServerNum = 3;
+
+// GET /api/chats shape: group rows (parent_id = 0) + topic rows. The topic row
+// lets the UI prove groups-only filtering in the sidebar.
+const CHATS: Record<
+  string,
+  { id: number; parent_id: number; name: string | null }[]
+> = {
+  "srv-1": [
+    { id: -100111, parent_id: 0, name: "Design Team" },
+    { id: -100222, parent_id: 0, name: "Releases" },
+    { id: 42, parent_id: -100111, name: null },
+  ],
+  "srv-2": [{ id: -100333, parent_id: 0, name: "Beta Group" }],
+};
+
 function filterCatalog(params: {
   q?: string;
   media_type?: string;
+  chat_id?: number;
 }): CatalogRow[] {
   const q = params.q?.toLowerCase();
   return MOCK_CATALOG.filter((r) => {
+    if (params.chat_id !== undefined && r.row.chat_id !== params.chat_id) return false;
     if (params.media_type && r.row.media_type !== params.media_type) return false;
     if (q) {
       const hay = `${r.row.file_name ?? ""} ${r.row.file_unique_id}`.toLowerCase();
@@ -162,10 +192,45 @@ export function installMockRuntime(): void {
           return Promise.resolve();
         case "plugin:dialog|open":
           return Promise.resolve("/Users/demo/Downloads");
-        case "load_catalog":
+        case "load_catalog": {
+          if (args?.server_id !== "srv-1") {
+            // The red server simulates requirement 8: unreachable => rejection
+            // => the file panel stays empty.
+            return Promise.reject(new Error("network error: mock red server"));
+          }
           return Promise.resolve(filterCatalog(args?.params ?? {}));
+        }
+        case "list_servers":
+          return Promise.resolve(
+            servers.map(({ id, api_base_url }) => ({ id, api_base_url })),
+          );
+        case "add_server": {
+          const id = `srv-${nextServerNum++}`;
+          servers.push({ id, api_base_url: args.api_base_url, ok: true });
+          return Promise.resolve({ id });
+        }
+        case "update_server": {
+          const s = servers.find((x) => x.id === args.id);
+          if (!s) return Promise.reject(new Error("unknown server"));
+          if (args.api_base_url) s.api_base_url = args.api_base_url;
+          return Promise.resolve();
+        }
+        case "delete_server": {
+          const i = servers.findIndex((x) => x.id === args.id);
+          if (i >= 0) servers.splice(i, 1);
+          return Promise.resolve();
+        }
+        case "fetch_chats": {
+          const chats = CHATS[args.server_id as string];
+          if (!chats) return Promise.reject(new Error("unknown server"));
+          return Promise.resolve(chats);
+        }
+        case "probe_servers":
+          return Promise.resolve(
+            servers.map(({ id, ok }) => ({ id, ok })),
+          );
         case "get_settings_view":
-          return Promise.resolve({ configured: true, api_base_url: "https://mock.local" });
+          return Promise.resolve({ configured: true });
         case "enqueue_download": {
           const queueId = `mock-${nextQueueId++}`;
           startFakeDownload(queueId, args.row as CatalogRow["row"]);
@@ -176,9 +241,7 @@ export function installMockRuntime(): void {
           activeRuns.delete(args.id);
           return Promise.resolve();
         }
-        case "save_settings":
         case "test_connection":
-        case "connect_engine":
         case "pause_download":
         case "resume_download":
         case "reveal_in_folder":

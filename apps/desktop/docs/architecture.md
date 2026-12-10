@@ -31,14 +31,26 @@ Telegram Bot API ──webhook──▶ apps/server (Next.js API) ──▶ Supa
 
 ### React frontend (`src/`)
 
-Single window. `App.tsx` wraps `Main` in `FirstRunGate` (unconfigured → only
-the Settings screen renders). Main = `AppSidebar` / `FilterBar` (media
-filter, pane toggles) / `SearchBar` + `SortMenu` / `FileTable` /
-`DownloadsAside` → `DownloadsPanel`. The catalog refreshes on mount, on
-search/filter change (debounced), on window focus, and every 60 s.
+Single window. `App.tsx` wraps `Main` in `FirstRunGate` (no server
+configured → only the add-server form renders). Main = `AppSidebar` (server
+tree: status dot, host, hover edit/delete, groups as children) /
+`FilterBar` (media filter, pane toggles) / `SearchBar` + `SortMenu` /
+`FileTable` / `DownloadsAside` → `DownloadsPanel`. The catalog refreshes on
+selection/search/filter change (debounced), on window focus, and every 60 s;
+the sidebar status dots probe on mount and every 60 s.
+
+Server-tree interaction (ZCode-projects style): a server row click only
+expands/collapses it — server rows never show a selection pill. The
+**selected chat implies its server**; the selection is sticky (re-clicking
+the active chat does nothing) and only another chat or deleting its server
+changes it. With no chat selected the file panel shows a hint. `lib/uiState.ts`
+persists `{selectedServerId, selectedChatId, expandedServerIds, sidebarWidth}`
+to `localStorage` (`tgarchive-ui-state-v1`) — written only after the initial
+restore, so a mount can never wipe stored state; dangling ids are dropped on
+restore.
 
 `src/lib/tauri.ts` is the **entire IPC surface** — typed `invoke()` wrappers
-for the 13 commands below plus the native folder dialog. `catalog.ts` holds
+for the commands below plus the native folder dialog. `catalog.ts` holds
 the `CatalogRow` type (server row + local `downloaded`/`unavailable` flags),
 client-side album grouping (`media_group_id`) and sort modes.
 `src/mocks/mockRuntime.ts` fakes the whole Tauri runtime for the dev-only
@@ -48,38 +60,59 @@ UI kit: shadcn/ui — rules in [ui.md](ui.md).
 
 ### Rust backend (`src-tauri/src/`)
 
-- **Settings** (`settings.rs`, `commands.rs`): `{api_base_url, bearer_key}`
-  persisted to `settings.json` (0o600); the key is the server's
-  `DESKTOP_API_KEY`; never echoed back to the UI.
-- **Server client** (`api.rs`): `reqwest` with `Authorization: Bearer` —
-  `GET /api/files?q&media_type&chat_id&limit&offset` for the catalog,
+- **Settings** (`settings.rs`, `commands.rs`): `{servers: [{id,
+  api_base_url, bearer_key}]}` persisted to `settings.json` (0o600); the key
+  is the server's `DESKTOP_API_KEY`; never echoed back to the UI. The legacy
+  single-server file shape is migrated on load (wrapped into one entry,
+  rewritten in the new shape). Commands: `list_servers` / `add_server` /
+  `update_server` (blank key keeps the old one) / `delete_server` /
+  `get_settings_view` → `{configured}`.
+- **Server client** (`api.rs`): `reqwest` (10 s timeout) with
+  `Authorization: Bearer` — `GET /api/files?q&media_type&chat_id&limit&offset`
+  for the catalog, `GET /api/chats` for the group/topic structure,
   `GET /api/config` for MTProto credentials (`api_id/api_hash/bot_token`).
-- **Engine** (`commands.rs` `connect_engine`, auto-run at launch): fetch
-  config → open the libsql session → bot sign-in via **grammers** → wire the
-  download queue's MTProto source. Peer resolution from Bot-API chat ids via
-  `PeerId::from_bot_api_dialog_id` (`resolver.rs`).
-- **Download queue** (`downloader.rs`): serial queue (mpsc, 1024-deep);
-  per item: size probe → disk-space check (+10%) → sanitized, collision-free
-  path → pre-allocated `.part` file → 512 KiB MTProto chunks → atomic rename.
-  Resume = chunk-aligned `.part` truncation. `FLOOD_WAIT` (420) pauses and
-  auto-sleeps ≤1 h, else parks the queue; transport errors retry 1/2/4 s,
-  max 3; deleted source → `unavailable` recorded in the state DB. Progress
-  reaches the UI as Tauri events `download://progress|flood|done|failed`
-  (throttled ≥250 ms or ≥1%).
+  Every call is per-server: the commands take a `server_id` and resolve it
+  against the settings list (`unknown server` on a miss).
+- **Engines, one per server** (`commands.rs` `ensure_source`): connected
+  lazily on the first download from that server and cached in
+  `AppState.engines` (`server_id → {source, engine}`; the engine stays alive
+  because it holds the grammers updates receiver). Fast path = map hit; on a
+  miss: `/api/config` → per-server session file `session-<id>.sqlite` → bot
+  sign-in → cache. `update_server`/`delete_server` drop the cached engine
+  (and, on a URL change or delete, the session file) so the next download
+  re-keys fresh. There is **no** launch auto-connect and no manual
+  `connect_engine`. Peer resolution from Bot-API chat ids via
+  `PeerId::from_bot_api_dialog_id` (`resolver.rs`). The legacy unnamed
+  `session.sqlite` remains only the libsql warmup db opened at setup.
+- **Download queue** (`downloader.rs`): serial queue (mpsc, 1024-deep).
+  **Routing is per item**: `DownloadItem.server_id` and an injected
+  `SourceResolver` resolve the item's own server's source at item-start
+  (`process()`), so interleaved downloads from several servers never cross
+  bots (Telegram file ids are bot-scoped). The queue is serial, so the
+  resolver is never called concurrently. Per item: size probe → disk-space
+  check (+10%) → sanitized, collision-free path → pre-allocated `.part` file
+  → 512 KiB MTProto chunks → atomic rename. Resume = chunk-aligned `.part`
+  truncation. `FLOOD_WAIT` (420) pauses and auto-sleeps ≤1 h, else parks the
+  queue; transport errors retry 1/2/4 s, max 3; deleted source →
+  `unavailable` recorded in the state DB. Progress reaches the UI as Tauri
+  events `download://progress|flood|done|failed` (throttled ≥250 ms or ≥1%).
 - **State DB** (`state.rs`, rusqlite `state.sqlite`): `downloads`
   (file_unique_id → path, completed_at) and `unavailable` tables — merged
-  into catalog rows as flags. Startup order matters: warm up the libsql
-  session before any rusqlite open (threading config) — see `lib.rs`.
-- **Native shell**: folder picker via `tauri-plugin-dialog`,
-  reveal/open via `tauri-plugin-opener` (`reveal.rs`).
+  into catalog rows as flags. Caveat: `file_unique_id` is bot-scoped, so
+  rows from two different servers could in theory collide (accepted). Startup
+  order matters: warm up the libsql session before any rusqlite open
+  (threading config) — see `lib.rs`.
+- **Native shell**: folder picker + delete confirmation via
+  `tauri-plugin-dialog`, reveal/open via `tauri-plugin-opener` (`reveal.rs`).
 
 ## Server (`apps/server`) — what the desktop depends on
 
-Next.js App Router, API-only. The desktop consumes two Bearer-protected
+Next.js App Router, API-only. The desktop consumes three Bearer-protected
 (`DESKTOP_API_KEY`) endpoints — the full contract is in the Rust section
 above (`api.rs`):
 
 - `GET /api/files` — the catalog (search / filter / pagination).
+- `GET /api/chats` — the group/topic structure (sidebar groups).
 - `GET /api/config` — MTProto credentials that boot the download engine.
 
 Everything else — the webhook, auth details, route behavior, deployment —

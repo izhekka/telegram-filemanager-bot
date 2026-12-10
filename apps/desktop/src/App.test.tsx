@@ -1,0 +1,210 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, vi } from "vitest";
+import App from "./App";
+import type { CatalogRow } from "./catalog";
+import * as tauri from "./lib/tauri";
+
+// App renders DownloadsPanel, whose Tauri event listeners must be mocked out
+// in jsdom (same pattern as DownloadsPanel.test.tsx).
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+// The delete confirmation dialog (plugin API unavailable in jsdom).
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }));
+
+vi.mock("./lib/tauri", () => ({
+  loadCatalog: vi.fn(),
+  enqueueDownload: vi.fn(),
+  openFolderDialog: vi.fn(),
+  listServers: vi.fn(),
+  addServer: vi.fn(),
+  updateServer: vi.fn(),
+  deleteServer: vi.fn(),
+  fetchChats: vi.fn(),
+  probeServers: vi.fn(),
+  getSettingsView: vi.fn(),
+  testConnection: vi.fn(),
+  pauseDownload: vi.fn(),
+  resumeDownload: vi.fn(),
+  cancelDownload: vi.fn(),
+  revealInFolder: vi.fn(),
+  openFile: vi.fn(),
+}));
+const mocked = vi.mocked(tauri);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  mocked.getSettingsView.mockResolvedValue({ configured: true });
+  mocked.listServers.mockResolvedValue([
+    { id: "srv-1", api_base_url: "https://alpha.local" },
+    { id: "srv-2", api_base_url: "https://beta.local" },
+  ]);
+  mocked.probeServers.mockResolvedValue([
+    { id: "srv-1", ok: true },
+    { id: "srv-2", ok: false },
+  ]);
+  mocked.loadCatalog.mockResolvedValue([]);
+  mocked.fetchChats.mockImplementation((serverId: string) =>
+    Promise.resolve(
+      serverId === "srv-1"
+        ? [{ id: -100111, parent_id: 0, name: "Design Team" }]
+        : [{ id: -100333, parent_id: 0, name: "Beta Group" }],
+    ),
+  );
+});
+
+function callsFor(serverId: string) {
+  return mocked.loadCatalog.mock.calls.filter((c) => c[0] === serverId);
+}
+
+test("mount does not wipe a previously persisted ui state (persist waits for restore)", async () => {
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({
+      selectedServerId: "srv-2",
+      selectedChatId: null,
+      expandedServerIds: ["srv-1"],
+    }),
+  );
+  render(<App />);
+  // Hydration done: the restored selection drives the catalog load.
+  await vi.waitFor(() =>
+    expect(mocked.loadCatalog).toHaveBeenCalledWith(
+      "srv-2",
+      expect.objectContaining({}),
+    ),
+  );
+  expect(JSON.parse(localStorage.getItem("tgarchive-ui-state-v1")!)).toEqual({
+    selectedServerId: "srv-2",
+    selectedChatId: null,
+    expandedServerIds: ["srv-1"],
+    sidebarWidth: 160,
+  });
+});
+
+test("selecting a chat loads its files; re-clicking it keeps the selection", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local")); // expand
+  await user.click(screen.getByText("Design Team")); // select chat
+  await vi.waitFor(() =>
+    expect(mocked.loadCatalog).toHaveBeenCalledWith("srv-1", expect.objectContaining({ chat_id: -100111 })),
+  );
+  const callsAfterFirst = callsFor("srv-1").length;
+  await user.click(screen.getByText("Design Team")); // re-click: sticky selection
+  // A re-click is a no-op on state: no clearing (no hint), and every load
+  // stayed on the same chat.
+  expect(screen.queryByText("Select a chat on the left.")).toBeNull();
+  expect(callsFor("srv-1")).toHaveLength(callsAfterFirst);
+  for (const [, params] of callsFor("srv-1")) {
+    expect(params).toEqual(expect.objectContaining({ chat_id: -100111 }));
+  }
+  // The chat pill is still highlighted.
+  expect(screen.getByText("Design Team").closest("button")!.className).toContain("bg-selected");
+});
+
+test("clicking a server row only toggles expansion and never changes the selection", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local")); // expand alpha
+  await user.click(screen.getByText("Design Team")); // select srv-1 chat
+  await vi.waitFor(() => expect(callsFor("srv-1").length).toBeGreaterThan(0));
+  const srv1Calls = callsFor("srv-1").length;
+
+  // Click the OTHER server's row: it may expand, but the selection must stay
+  // on srv-1 — no load for srv-2, no clearing of the chat.
+  await user.click(screen.getByText("beta.local"));
+  expect(screen.getByText("Beta Group")).toBeInTheDocument(); // beta expanded
+  expect(callsFor("srv-2")).toHaveLength(0); // selection untouched
+  expect(callsFor("srv-1")).toHaveLength(srv1Calls);
+  expect(screen.getByText("Design Team").closest("button")!.className).toContain("bg-selected");
+
+  // Server rows show no persistent pill.
+  for (const host of ["alpha.local", "beta.local"]) {
+    const row = screen.getByText(host).closest("button")!.parentElement!;
+    expect(row.className).not.toMatch(/(^|\s)bg-selected(\s|$)/);
+  }
+});
+
+function rowFor(name: string, chatId: number): CatalogRow {
+  return {
+    row: {
+      id: `row-${name}`,
+      chat_id: chatId,
+      message_id: 1,
+      media_type: "document",
+      file_unique_id: `uniq-${name}`,
+      file_name: name,
+      mime_type: "application/pdf",
+      file_size: 100,
+      media_group_id: null,
+      sender_user_id: null,
+      sender_name: null,
+      caption: null,
+      message_date: "2026-12-10T00:00:00Z",
+      created_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:00Z",
+    },
+    downloaded: false,
+    unavailable: false,
+  };
+}
+
+test("a late catalog response for a superseded selection is discarded", async () => {
+  const user = userEvent.setup();
+  // Server A's load hangs until the test releases it; server B answers fast.
+  let resolveA: (rows: CatalogRow[]) => void = () => {};
+  let rejectA: (e: unknown) => void = () => {};
+  mocked.loadCatalog.mockImplementation((serverId: string) => {
+    if (serverId === "srv-1") {
+      return new Promise<CatalogRow[]>((res, rej) => {
+        resolveA = res;
+        rejectA = rej;
+      });
+    }
+    return Promise.resolve([rowFor("beta-file.pdf", -100333)]);
+  });
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team")); // A: hangs
+  await user.click(screen.getByText("beta.local"));
+  await user.click(screen.getByText("Beta Group")); // B: resolves
+  await vi.waitFor(() => expect(screen.getByText("beta-file.pdf")).toBeInTheDocument());
+
+  // A settles AFTER B: its rows must never reach the panel…
+  resolveA!([rowFor("alpha-file.pdf", -100111)]);
+  await vi.waitFor(() =>
+    expect(mocked.loadCatalog.mock.calls.length).toBeGreaterThan(0),
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByText("alpha-file.pdf")).toBeNull();
+  expect(screen.getByText("beta-file.pdf")).toBeInTheDocument();
+
+  // …and a late FAILURE must not wipe B's healthy panel either.
+  rejectA!(new Error("stale failure"));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByText(/Connection failed/)).toBeNull();
+  expect(screen.getByText("beta-file.pdf")).toBeInTheDocument();
+});
+
+test("deleting the selected server clears the selection and the panel", async () => {
+  const user = userEvent.setup();
+  mocked.deleteServer.mockResolvedValue(undefined);
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team"));
+  await vi.waitFor(() => expect(callsFor("srv-1").length).toBeGreaterThan(0));
+  const srv1Calls = callsFor("srv-1").length;
+
+  await user.click(screen.getByRole("button", { name: /delete alpha/i }));
+  await vi.waitFor(() =>
+    expect(screen.getByText("Select a chat on the left.")).toBeInTheDocument(),
+  );
+  // No catalog load may reference the deleted server again.
+  expect(callsFor("srv-1")).toHaveLength(srv1Calls);
+  expect(screen.queryByText("alpha.local")).toBeNull(); // row gone
+});

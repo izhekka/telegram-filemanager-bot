@@ -68,6 +68,7 @@ while dragging. Hairlines: `border-border/50` for row separators,
 | Status banner | `Alert` with variant | compact banner via className overrides (`rounded-md px-2 py-1 text-xs`) |
 | Progress | `Progress` with variant | `DownloadsPanel.tsx` (`variant="success"`) |
 | Media/legend dots | `bg-dot-*` token utilities | `lib/mediaTypeColors.ts` maps keys → `bg-dot-<type>`; unknown keys → `bg-dot-other` |
+| Sidebar server tree | ghost rows + `bg-selected` pill | `AppSidebar.tsx`: status circle doubles as the row icon (`size-2.5`), server labels dim (`text-muted-foreground`), group rows brighter; rows are `text-sm` `rounded-lg` (owner-directed ZCode-projects density — exception to compact `text-xs`); hover reveal = `opacity-0 group-hover:opacity-100`; row click toggles expansion, no persistent server pill — the selected chat's `bg-selected` pill is the only sticky highlight |
 | Icons | lucide-react | `size-3.5` inside compact buttons |
 
 ## Verification

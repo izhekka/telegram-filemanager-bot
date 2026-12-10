@@ -40,51 +40,47 @@ pub fn run() {
             let sink = std::sync::Arc::new(crate::commands::TauriSink {
                 app: app.handle().clone(),
             });
+            // Per-item download routing: the queue asks the resolver for the
+            // item's server's engine at process time (lazy connect, cached).
+            let resolver: std::sync::Arc<dyn crate::downloader::SourceResolver> =
+                std::sync::Arc::new(crate::commands::EngineResolver {
+                    app: app.handle().clone(),
+                });
             let queue = std::sync::Arc::new(crate::downloader::Queue::new(
                 db.clone(),
                 std::sync::Arc::new(TokioSleeper),
                 std::sync::Arc::new(FsSpaceProbe),
                 sink,
+                resolver,
             ));
             let q = queue.clone();
             tauri::async_runtime::spawn(async move { q.run().await });
             app.manage(crate::commands::AppState {
                 // Reload persisted settings so a restart keeps the app usable
-                // (load failure leaves None => first-run gate, never a crash).
+                // (load failure leaves an empty list => first-run gate, never a
+                // crash). load_settings also migrates the legacy single-server
+                // file to the servers list.
                 settings: std::sync::Mutex::new(
-                    crate::settings::load_settings(&app_data).unwrap_or(None),
+                    crate::settings::load_settings(&app_data)
+                        .unwrap_or(None)
+                        .map(|s| s.servers)
+                        .unwrap_or_default(),
                 ),
                 db,
                 queue,
-                engine: tokio::sync::Mutex::new(None),
+                engines: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             });
             Ok(())
         })
-        .on_page_load(|webview, _payload| {
-            use tauri::Manager;
-            // Auto-connect the engine once the webview is up: a restart with
-            // saved settings must re-key MTProto (spec §4.3) instead of silently
-            // leaving the queue without a source. Settings errors surface in the
-            // settings screen; a failed auto-connect logs and degrades: the
-            // user can retry from ⚙ Settings.
-            let handle = webview.app_handle().clone();
-            if crate::settings::load_settings(&handle.path().app_data_dir().expect("app data dir"))
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = crate::commands::connect_engine_flow(handle).await {
-                        eprintln!("[connect] auto-connect on launch failed: {e}");
-                    }
-                });
-            }
-        })
         .invoke_handler(tauri::generate_handler![
-            crate::commands::save_settings,
+            crate::commands::list_servers,
+            crate::commands::add_server,
+            crate::commands::update_server,
+            crate::commands::delete_server,
             crate::commands::get_settings_view,
             crate::commands::test_connection,
-            crate::commands::connect_engine,
+            crate::commands::fetch_chats,
+            crate::commands::probe_servers,
             crate::commands::load_catalog,
             crate::commands::enqueue_download,
             crate::commands::pause_downloads,

@@ -45,6 +45,7 @@
     --color-foreground: var(--foreground);
     --color-background: var(--background);
     --color-shell: var(--shell);
+    --color-selected: var(--selected);
     --color-success: var(--success);
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
@@ -102,6 +103,7 @@
     /* App tokens: values equal the Tailwind palette literals they replace
        (verified against tailwindcss@4.3.5 theme.css). */
     --shell: oklch(0.269 0 0);                      /* == neutral-800 */
+    --selected: oklch(0.371 0 0);                   /* == neutral-700 */
     --success: oklch(0.696 0.17 162.48);            /* == emerald-500 */
     --warning: oklch(0.279 0.077 45.635);           /* == amber-950 */
     --warning-foreground: oklch(0.924 0.12 95.746); /* == amber-200 */

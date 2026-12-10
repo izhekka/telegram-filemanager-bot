@@ -2,6 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { CatalogRow } from "../catalog";
 
+/** Webview-safe server view: id + base URL, never the bearer key. */
+export interface ServerInfo {
+  id: string;
+  api_base_url: string;
+}
+
+/** Row of GET /api/chats (mirrors packages/shared ChatRowSchema). */
+export interface ChatRow {
+  id: number;
+  parent_id: number;
+  name: string | null;
+}
+
 export interface ListParams {
   q?: string;
   media_type?: string;
@@ -10,27 +23,53 @@ export interface ListParams {
   offset?: number;
 }
 
-export const loadCatalog = (params: ListParams): Promise<CatalogRow[]> =>
+export const loadCatalog = (serverId: string, params: ListParams): Promise<CatalogRow[]> =>
   invoke("load_catalog", {
+    server_id: serverId,
     params: { ...params, limit: params.limit ?? 50, offset: params.offset ?? 0 },
   });
 
-export const enqueueDownload = (row: CatalogRow["row"], dir: string): Promise<string> =>
-  invoke("enqueue_download", { row, dir });
+export const enqueueDownload = (
+  serverId: string,
+  row: CatalogRow["row"],
+  dir: string,
+): Promise<string> => invoke("enqueue_download", { server_id: serverId, row, dir });
 
 export const openFolderDialog = (): Promise<string | null> =>
   open({ directory: true, multiple: false });
 
-export const saveSettings = (api_base_url: string, bearer_key: string): Promise<void> =>
-  invoke("save_settings", { api_base_url, bearer_key });
+export const listServers = (): Promise<ServerInfo[]> => invoke("list_servers");
 
-export const getSettingsView = (): Promise<{ configured: boolean; api_base_url: string | null }> =>
+export const addServer = (
+  api_base_url: string,
+  bearer_key: string,
+): Promise<{ id: string }> => invoke("add_server", { api_base_url, bearer_key });
+
+/** Blank/omitted key keeps the existing one (edit form). */
+export const updateServer = (
+  id: string,
+  api_base_url: string,
+  bearer_key?: string,
+): Promise<void> =>
+  invoke("update_server", { id, api_base_url, bearer_key: bearer_key ?? null });
+
+export const deleteServer = (id: string): Promise<void> => invoke("delete_server", { id });
+
+export const fetchChats = (serverId: string): Promise<ChatRow[]> =>
+  invoke("fetch_chats", { server_id: serverId });
+
+export interface ProbeView {
+  id: string;
+  ok: boolean;
+}
+
+export const probeServers = (): Promise<ProbeView[]> => invoke("probe_servers");
+
+export const getSettingsView = (): Promise<{ configured: boolean }> =>
   invoke("get_settings_view");
 
 export const testConnection = (api_base_url: string, bearer_key: string): Promise<void> =>
   invoke("test_connection", { api_base_url, bearer_key });
-
-export const connectEngine = (): Promise<void> => invoke("connect_engine");
 
 export const pauseDownload = (id: string): Promise<void> => invoke("pause_download", { id });
 export const resumeDownload = (id: string): Promise<void> => invoke("resume_download", { id });
