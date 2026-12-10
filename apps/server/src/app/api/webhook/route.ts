@@ -1,6 +1,6 @@
 import { verifyTelegramSecret, parseTeamChatIds } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { extractMediaFile } from "@/lib/telegram";
+import { extractChatStructure, extractMediaFile } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
@@ -22,14 +22,31 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ ok: true });
   }
 
+  const allowed = parseTeamChatIds(process.env.TEAM_CHAT_IDS);
+
   const row = extractMediaFile(update);
-  if (row !== null && parseTeamChatIds(process.env.TEAM_CHAT_IDS).has(row.chat_id)) {
+  if (row !== null && allowed.has(row.chat_id)) {
     const { error } = await getSupabaseAdmin()
       .from("media_files")
       .upsert(row, { onConflict: "chat_id,message_id" });
     if (error) {
       // Never fail the webhook: Telegram would retry a successful ingest.
       console.error("webhook: upsert failed:", error.message);
+    }
+  }
+
+  // Group/topic structure — same gate, same never-fail rule.
+  for (const write of extractChatStructure(update)) {
+    if (!allowed.has(write.chat_id)) continue;
+    const { error } = await getSupabaseAdmin()
+      .from("chats")
+      .upsert(write.row, {
+        onConflict: "id,parent_id",
+        // Only placeholders need it: never clobber a learned name.
+        ...(write.ignoreDuplicates ? { ignoreDuplicates: true } : {}),
+      });
+    if (error) {
+      console.error("webhook: chats upsert failed:", error.message);
     }
   }
 

@@ -64,7 +64,9 @@ One-time setup for the Vercel server (`apps/server`). Prerequisites: a
 BotFather bot with **Group Privacy off**, `api_id`/`api_hash` from
 my.telegram.org, and a test group with the bot added.
 
-## 1. Apply the database migration
+## 1. Apply the database migrations
+
+### First deploy — 0001
 
 Supabase dashboard → SQL Editor → paste, in this order:
 
@@ -74,8 +76,24 @@ Supabase dashboard → SQL Editor → paste, in this order:
 (The drop line makes the paste re-runnable — `create trigger` alone errors on
 a second run and aborts the rest of the script.)
 
-Verify: `media_files` table + 6 indexes exist; RLS enabled with **zero**
+Verify: `media_files` table + its 5 indexes exist; RLS enabled with **zero**
 policies (Database → Tables → media_files → RLS on, no policies listed).
+
+### 0002 — forum topics (`chats` table + `message_thread_id`)
+
+Same SQL Editor paste, in this order:
+
+1. `drop trigger if exists chats_set_updated_at on public.chats;`
+2. the full contents of `apps/server/supabase/migrations/0002_chats_and_topics.sql`
+
+**Apply BEFORE the next server deploy — this order is hard.** The migration
+is purely additive (old code on the new schema is fine), but new code on the
+unmigrated DB silently drops ingested media (upsert errors are logged, the
+webhook still returns 200) and 500s `/api/files`. Migration first, deploy
+second.
+
+Verify: `media_files.message_thread_id` column exists; `chats` table +
+`chats_parent_idx` exist; RLS on `chats` enabled with **zero** policies.
 
 ## 2. Deploy to Vercel
 

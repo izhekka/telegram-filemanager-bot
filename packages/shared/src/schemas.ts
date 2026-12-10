@@ -18,6 +18,7 @@ export const MediaFileRowSchema = z.object({
   id: z.string(),
   chat_id: z.number(),
   message_id: z.number(),
+  message_thread_id: z.number().nullable(),
   media_type: z.enum(MEDIA_TYPES),
   file_unique_id: z.string(),
   file_name: z.string().nullable(),
@@ -43,6 +44,32 @@ export const MediaFileInsertSchema = MediaFileRowSchema.omit({
 }).strict();
 
 export type MediaFileInsert = z.infer<typeof MediaFileInsertSchema>;
+
+// Forum structure: group rows (id = chat id, parent_id = 0) and topic rows
+// (id = per-group thread id, parent_id = the group's chat id). Same
+// strict-on-write / permissive-on-read split as media rows.
+export const ChatRowSchema = z.object({
+  id: z.number(),
+  parent_id: z.number(),
+  name: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export type ChatRow = z.infer<typeof ChatRowSchema>;
+
+export const ChatRowInsertSchema = ChatRowSchema.omit({
+  created_at: true,
+  updated_at: true,
+}).strict();
+
+export type ChatRowInsert = z.infer<typeof ChatRowInsertSchema>;
+
+export const ChatsResponseSchema = z.object({
+  data: z.array(ChatRowSchema),
+});
+
+export type ChatsResponse = z.infer<typeof ChatsResponseSchema>;
 
 export const FilesResponseSchema = z.object({
   data: z.array(MediaFileRowSchema),

@@ -18,6 +18,7 @@ never stored here (the desktop downloads them straight from Telegram).
 | `id` | uuid | no | PK, `gen_random_uuid()` |
 | `chat_id` | bigint | no | Bot-API chat id (negative for groups) |
 | `message_id` | bigint | no | Bot-API message id |
+| `message_thread_id` | bigint | yes | forum topic id (per group); null for non-forum chats |
 | `media_type` | text | no | check-constrained to the 8 shared types |
 | `file_unique_id` | text | no | Telegram's stable file identity |
 | `file_name` | text | yes | extracted, or derived (e.g. `photo_<uid>.jpg`) |
@@ -61,21 +62,57 @@ Requires the `pg_trgm` extension (created in the migration). The migration
 also sketches a future `status` column (local-availability bookkeeping) as a
 comment — not applied.
 
+## Table `public.chats`
+
+The group/topic structure record (added in migration 0002). One row per
+group and per known topic; rows are never deleted (it's an archive record).
+A row's kind is derivable: `parent_id = 0` → group.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | bigint | no | group: Bot-API chat id; topic: `message_thread_id` (**per group**) |
+| `parent_id` | bigint | no | group: 0 (root sentinel); topic: the group's Bot-API chat id |
+| `name` | text | yes | group title / topic name; null until learned (placeholder rows) |
+| `created_at` | timestamptz | no | default `now()` |
+| `updated_at` | timestamptz | no | default `now()`; trigger-bumped on update |
+
+**PK: `(id, parent_id)`** — thread ids are per-group, so a topic is only
+unique within its group. Names are learned from what the webhook can see:
+group titles from any message's `chat.title` (latest wins), topic names
+from `forum_topic_created` / `forum_topic_edited` — the latter **only when
+renamed** (icon-only edits carry no name and must not clobber one). A topic
+first seen via media gets a placeholder row (`name` null, `ignoreDuplicates`
+insert — never overwrites a learned name). Topics created before the bot
+was added stay nameless until an event teaches the name; General (thread
+id 1) never gets a fabricated name.
+
+**RLS: enabled, zero policies** — same deny-by-default as `media_files`.
+
+### Index (1)
+
+| Index | Purpose |
+|---|---|
+| `chats_parent_idx` (`parent_id`) | topics under a group |
+
 ## Migration notes
 
-Source: `supabase/migrations/0001_media_files.sql` (idempotent: `create table
-if not exists`, `create index if not exists`, `create or replace function`).
+Sources (idempotent: `create table if not exists`, `create index if not
+exists`, `create or replace function`): `0001_media_files.sql`,
+`0002_chats_and_topics.sql` (additive: `message_thread_id` column + `chats`
+table; reuses 0001's `set_updated_at()`).
 
 **Applying by SQL-editor paste is NOT plain-idempotent:** `create trigger`
-errors on a second run and aborts the rest of the script. Paste this line
-first, then the migration:
+errors on a second run and aborts the rest of the script. Paste the matching
+drop line(s) first, then the migration:
 
-```sql
-drop trigger if exists media_files_set_updated_at on public.media_files;
-```
+- 0001: `drop trigger if exists media_files_set_updated_at on public.media_files;`
+- 0002: `drop trigger if exists chats_set_updated_at on public.chats;`
 
-Verify after: table + the 5 indexes exist; RLS enabled with zero policies.
-Full apply/deploy steps: [`../../../docs/runbook.md`](../../../docs/runbook.md).
+Verify after: `media_files` + the 5 indexes + the `message_thread_id`
+column; `chats` + `chats_parent_idx`; RLS enabled with zero policies on
+both tables. Full apply/deploy steps:
+[`../../../docs/runbook.md`](../../../docs/runbook.md) — **0002 must be
+applied before the next server deploy** (ordering is a hard step there).
 
 ## Supabase dashboard settings (decided)
 

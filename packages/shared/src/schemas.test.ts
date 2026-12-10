@@ -2,6 +2,9 @@ import {
   MEDIA_TYPES,
   MediaFileRowSchema,
   MediaFileInsertSchema,
+  ChatRowSchema,
+  ChatRowInsertSchema,
+  ChatsResponseSchema,
   ConfigResponseSchema,
 } from "./schemas";
 
@@ -9,6 +12,7 @@ const row = {
   id: "0a1b2c3d-0000-4000-8000-000000000000",
   chat_id: -1001234567890,
   message_id: 4821,
+  message_thread_id: null,
   media_type: "video",
   file_unique_id: "AQADUp8AAavI0Us",
   file_name: "design-review-12.mp4",
@@ -19,6 +23,14 @@ const row = {
   sender_name: "Yauheni",
   caption: "Final cut — v2",
   message_date: "2026-12-05T18:03:11.000Z",
+  created_at: "2026-12-05T18:03:12.400Z",
+  updated_at: "2026-12-05T18:03:12.400Z",
+};
+
+const chatRow = {
+  id: -1001234567890,
+  parent_id: 0,
+  name: "Design Team",
   created_at: "2026-12-05T18:03:12.400Z",
   updated_at: "2026-12-05T18:03:12.400Z",
 };
@@ -49,6 +61,30 @@ test("MediaFileInsertSchema is the strict row minus id/created_at/updated_at", (
   expect(MediaFileInsertSchema.safeParse(insert).success).toBe(true);
   // The full row must fail: strict() rejects the extra keys.
   expect(MediaFileInsertSchema.safeParse(row).success).toBe(false);
+});
+
+test("MediaFileInsertSchema requires message_thread_id", () => {
+  const { id, created_at, updated_at, ...insert } = row;
+  const { message_thread_id, ...noThread } = insert;
+  expect(MediaFileInsertSchema.safeParse(noThread).success).toBe(false);
+});
+
+test("ChatRowSchema accepts group rows and unnamed topic rows", () => {
+  expect(ChatRowSchema.safeParse(chatRow).success).toBe(true);
+  const topic = { ...chatRow, id: 42, parent_id: -1001234567890, name: null };
+  expect(ChatRowSchema.safeParse(topic).success).toBe(true);
+});
+
+test("ChatRowInsertSchema is the strict row minus timestamps", () => {
+  const { created_at, updated_at, ...insert } = chatRow;
+  expect(ChatRowInsertSchema.safeParse(insert).success).toBe(true);
+  // The full row must fail: strict() rejects the extra keys.
+  expect(ChatRowInsertSchema.safeParse(chatRow).success).toBe(false);
+});
+
+test("ChatsResponseSchema wraps an array of chat rows", () => {
+  const topic = { ...chatRow, id: 42, parent_id: -1001234567890, name: null };
+  expect(ChatsResponseSchema.safeParse({ data: [chatRow, topic] }).success).toBe(true);
 });
 
 test("ConfigResponseSchema includes webhook_secret", () => {

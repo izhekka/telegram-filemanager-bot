@@ -11,7 +11,13 @@ vi.mock("@/lib/supabase", () => ({
 }));
 
 import { POST } from "./route";
-import { videoUpdate, textUpdate } from "@/lib/fixtures";
+import {
+  FORUM_CHAT,
+  textUpdate,
+  topicCreatedUpdate,
+  topicMediaUpdate,
+  videoUpdate,
+} from "@/lib/fixtures";
 
 const SECRET = "s".repeat(32);
 
@@ -93,6 +99,59 @@ test("invalid JSON body still 200s", async () => {
 test("upsert error is logged, response still 200", async () => {
   mocks.upsert.mockResolvedValue({ error: new Error("boom") });
   const res = await post(videoUpdate);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ok: true });
+});
+
+test("forum media: media_files row carries the thread id, chats get group + placeholder", async () => {
+  vi.stubEnv("TEAM_CHAT_IDS", "-1009876543210");
+  const res = await post(topicMediaUpdate);
+  expect(res.status).toBe(200);
+  expect(mocks.from).toHaveBeenCalledTimes(3);
+  expect(mocks.from.mock.calls[0]).toEqual(["media_files"]);
+  expect(mocks.from.mock.calls[1]).toEqual(["chats"]);
+  expect(mocks.from.mock.calls[2]).toEqual(["chats"]);
+  const [mediaRow, mediaOpts] = mocks.upsert.mock.calls[0];
+  expect(mediaRow.message_thread_id).toBe(42);
+  expect(mediaRow.chat_id).toBe(FORUM_CHAT.id);
+  expect(mediaOpts).toEqual({ onConflict: "chat_id,message_id" });
+  const [groupRow, groupOpts] = mocks.upsert.mock.calls[1];
+  expect(groupRow).toEqual({ id: FORUM_CHAT.id, parent_id: 0, name: "Design Team" });
+  expect(groupOpts).toEqual({ onConflict: "id,parent_id" });
+  const [topicRow, topicOpts] = mocks.upsert.mock.calls[2];
+  expect(topicRow).toEqual({ id: 42, parent_id: FORUM_CHAT.id, name: null });
+  expect(topicOpts).toEqual({ onConflict: "id,parent_id", ignoreDuplicates: true });
+});
+
+test("forum media from a chat outside the gate: zero upserts of any kind", async () => {
+  const stray = structuredClone(topicMediaUpdate);
+  stray.message.chat.id = -999;
+  const res = await post(stray);
+  expect(res.status).toBe(200);
+  expect(mocks.upsert).not.toHaveBeenCalled();
+});
+
+test("forum_topic_created in a gated chat: no media row, topic name recorded", async () => {
+  vi.stubEnv("TEAM_CHAT_IDS", "-1009876543210");
+  const res = await post(topicCreatedUpdate);
+  expect(res.status).toBe(200);
+  expect(mocks.from).not.toHaveBeenCalledWith("media_files");
+  expect(mocks.from).toHaveBeenCalledTimes(2);
+  expect(mocks.from.mock.calls[0]).toEqual(["chats"]);
+  expect(mocks.from.mock.calls[1]).toEqual(["chats"]);
+  const [topicRow, topicOpts] = mocks.upsert.mock.calls[1];
+  expect(topicRow).toEqual({ id: 7, parent_id: FORUM_CHAT.id, name: "Releases" });
+  expect(topicOpts).toEqual({ onConflict: "id,parent_id" });
+  expect("ignoreDuplicates" in topicOpts).toBe(false);
+});
+
+test("chats upsert error is logged, response still 200", async () => {
+  vi.stubEnv("TEAM_CHAT_IDS", "-1009876543210");
+  const upsert = mocks.upsert;
+  upsert
+    .mockResolvedValueOnce({ error: null }) // media row
+    .mockResolvedValue({ error: new Error("chats boom") });
+  const res = await post(topicMediaUpdate);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ ok: true });
 });

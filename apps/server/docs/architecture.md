@@ -16,6 +16,7 @@ the server — the desktop downloads them straight from Telegram over MTProto.
 Telegram Bot API ──webhook──▶ POST /api/webhook ──upsert──▶ Supabase Postgres
                                                                   ▲
 apps/desktop (Tauri) ──Bearer──▶ GET /api/files ────select────────┘
+                                  GET /api/chats  (group/topic structure)
                                   GET /api/config (MTProto credentials)
 apps/desktop ──MTProto (grammers)──▶ Telegram      (bytes, not via server)
 ```
@@ -31,8 +32,9 @@ apps/desktop ──MTProto (grammers)──▶ Telegram      (bytes, not via ser
 
 | Route | Auth | Purpose |
 |-------|------|---------|
-| `POST /api/webhook` | `x-telegram-bot-api-secret-token` ≡ `TELEGRAM_WEBHOOK_SECRET` (timing-safe) | Telegram update → `extractMediaFile` → chat-id allowlist → upsert into `media_files`. Wrong/missing secret → 401, empty body, zero DB calls. Unparseable body, non-media, or non-allowlisted chat → `200 {"ok":true}`. Supabase errors are logged, still `200` — the webhook never fails after the secret check. |
+| `POST /api/webhook` | `x-telegram-bot-api-secret-token` ≡ `TELEGRAM_WEBHOOK_SECRET` (timing-safe) | Telegram update → `extractMediaFile` + `extractChatStructure` → chat-id allowlist → upsert into `media_files`, plus structure writes into `chats` (group title latest-wins, topic create/rename learn events, topic placeholder inserts that never clobber a learned name). Wrong/missing secret → 401, empty body, zero DB calls. Unparseable body, non-media, or non-allowlisted chat → `200 {"ok":true}`. Supabase errors are logged, still `200` — the webhook never fails after the secret check. |
 | `GET /api/files` | `Authorization: Bearer` ≡ `DESKTOP_API_KEY` (timing-safe) | Catalog query: `q` ilike on `file_name`/`caption` (`,()` stripped from `q`), `media_type` / `chat_id` filters, `message_date desc, message_id desc`, range pagination, exact count. `limit` defaults 50, clamps to 100; `limit=0`, non-numeric `limit`/`offset`, out-of-domain `media_type`/`chat_id` → 400. Response validated by `FilesResponseSchema` (`safeParse`; failure → 500 `internal`). |
+| `GET /api/chats` | Bearer ≡ `DESKTOP_API_KEY` | The group/topic structure (`chats` table) as a flat list ordered `parent_id, id` — the desktop builds the tree from `parent_id` (group rows have `parent_id = 0`). No pagination (team-scale). Response validated by `ChatsResponseSchema` (`safeParse`; failure → 500 `internal`). |
 | `GET /api/config` | Bearer ≡ `DESKTOP_API_KEY` | Returns `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` / `TELEGRAM_BOT_TOKEN` / `TELEGRAM_WEBHOOK_SECRET` so the desktop can run MTProto itself. Any of them unset → 500 `config_missing`. |
 
 ### Route conventions
@@ -53,7 +55,7 @@ apps/desktop ──MTProto (grammers)──▶ Telegram      (bytes, not via ser
 |--------|------|
 | `auth.ts` | `verifyTelegramSecret` / `verifyBearerToken` — sha256 both sides, then `crypto.timingSafeEqual`; empty expected value → always false. `parseTeamChatIds` — comma-separated ids → `Set<number>`; unset/empty → empty set (**fail closed**). |
 | `supabase.ts` | `getSupabaseAdmin()` — server-only secret-key client (`SUPABASE_URL` + `SUPABASE_SECRET_KEY`); env read per call, throws immediately when unset. |
-| `telegram.ts` | Pure `extractMediaFile(update)` — no I/O. Reads `message`/`edited_message`/`channel_post`/`edited_channel_post`; media priority `photo → document → video → audio → voice → video_note → animation → sticker`; photos take the largest `width*height` entry; derived `file_name`/`mime_type` fallbacks (e.g. `photo_<uid>.jpg`, `sticker_<uid>.tgs/.webp`); anonymous senders → null sender fields. |
+| `telegram.ts` | Pure extractors — no I/O. `extractMediaFile(update)`: reads `message`/`edited_message`/`channel_post`/`edited_channel_post`; media priority `photo → document → video → audio → voice → video_note → animation → sticker`; photos take the largest `width*height` entry; derived `file_name`/`mime_type` fallbacks (e.g. `photo_<uid>.jpg`, `sticker_<uid>.tgs/.webp`); anonymous senders → null sender fields; keeps `message_thread_id` (null for non-forum). `extractChatStructure(update)`: `chats`-table writes — group row from `chat.title` (latest wins), then one topic write per message: full upsert on create/rename learn events, placeholder insert otherwise (`ignoreDuplicates` — never clobbers a learned name; icon-only `forum_topic_edited` has no name and stays a placeholder). |
 | `fixtures.ts` | Shared Bot-API update fixtures for tests (imported by `telegram.test.ts` and route tests). |
 | `set-webhook-payload.ts` | `buildSetWebhookPayload(baseUrl, secret)` — the setWebhook contract: `allowed_updates` = the 4 message kinds, `max_connections: 40`, trailing slashes normalized. |
 

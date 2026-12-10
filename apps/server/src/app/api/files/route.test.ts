@@ -28,6 +28,7 @@ const row = {
   id: "0a1b2c3d-0000-4000-8000-000000000000",
   chat_id: -1001234567890,
   message_id: 4821,
+  message_thread_id: null,
   media_type: "video",
   file_unique_id: "AQADUp8AAavI0Us",
   file_name: "design-review-12.mp4",

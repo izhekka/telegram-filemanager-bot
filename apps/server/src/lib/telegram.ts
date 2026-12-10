@@ -1,7 +1,16 @@
-import type { MediaFileInsert } from "@tgarchive/shared";
+import type { ChatRowInsert, MediaFileInsert } from "@tgarchive/shared";
+
+export type ChatStructureWrite = {
+  /** The group's Bot-API chat id — what the allowlist gate checks. */
+  chat_id: number;
+  /** Row for the chats table: id = chat id (group) | thread id (topic). */
+  row: ChatRowInsert;
+  /** true = placeholder (insert, never clobbers a learned name); false = full upsert. */
+  ignoreDuplicates: boolean;
+};
 
 type TgUser = { id: number; first_name?: string; last_name?: string };
-type TgChat = { id: number };
+type TgChat = { id: number; title?: string };
 type TgFile = {
   file_id?: string;
   file_unique_id?: string;
@@ -17,6 +26,9 @@ type TgMessage = {
   from?: TgUser;
   chat: TgChat;
   date: number;
+  message_thread_id?: number;
+  forum_topic_created?: { name?: string };
+  forum_topic_edited?: { name?: string; icon_custom_emoji_id?: string };
   caption?: string;
   media_group_id?: string;
   photo?: TgPhotoSize[];
@@ -49,9 +61,13 @@ const MEDIA_KEYS = [
 ] as const;
 type MediaKey = (typeof MEDIA_KEYS)[number];
 
-export function extractMediaFile(update: unknown): MediaFileInsert | null {
+function messageOf(update: unknown): TgMessage | null {
   const u = update as TgUpdate;
-  const msg = u.message ?? u.edited_message ?? u.channel_post ?? u.edited_channel_post;
+  return u.message ?? u.edited_message ?? u.channel_post ?? u.edited_channel_post ?? null;
+}
+
+export function extractMediaFile(update: unknown): MediaFileInsert | null {
+  const msg = messageOf(update);
   if (!msg) return null;
 
   const mediaKey = MEDIA_KEYS.find((key) => msg[key] !== undefined);
@@ -65,6 +81,7 @@ export function extractMediaFile(update: unknown): MediaFileInsert | null {
   return {
     chat_id: msg.chat.id,
     message_id: msg.message_id,
+    message_thread_id: msg.message_thread_id ?? null,
     media_type: mediaKey,
     file_unique_id: fileUnique,
     file_name: fileName,
@@ -76,6 +93,42 @@ export function extractMediaFile(update: unknown): MediaFileInsert | null {
     caption: msg.caption ?? null,
     message_date: new Date(msg.date * 1000).toISOString(),
   };
+}
+
+/**
+ * Group/topic structure writes for a message. Group row first (title learned
+ * from any message, latest wins), then at most one topic write: a full
+ * upsert when the update teaches a name (created / renamed), otherwise a
+ * placeholder insert that never clobbers a learned name.
+ */
+export function extractChatStructure(update: unknown): ChatStructureWrite[] {
+  const msg = messageOf(update);
+  if (!msg) return [];
+
+  const writes: ChatStructureWrite[] = [];
+  if (msg.chat.title) {
+    writes.push({
+      chat_id: msg.chat.id,
+      row: { id: msg.chat.id, parent_id: 0, name: msg.chat.title },
+      ignoreDuplicates: false,
+    });
+  }
+  if (msg.message_thread_id != null) {
+    // forum_topic_edited carries a name only when the name changed — an
+    // icon-only edit must not null a learned name.
+    const learned =
+      msg.forum_topic_created?.name ?? msg.forum_topic_edited?.name ?? null;
+    writes.push({
+      chat_id: msg.chat.id,
+      row: {
+        id: msg.message_thread_id,
+        parent_id: msg.chat.id,
+        name: learned,
+      },
+      ignoreDuplicates: learned === null,
+    });
+  }
+  return writes;
 }
 
 function largestPhoto(photos: TgPhotoSize[]): TgPhotoSize {

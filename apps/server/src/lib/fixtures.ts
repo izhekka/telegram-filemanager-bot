@@ -120,3 +120,93 @@ export const anonymousUpdate = {
     },
   },
 };
+
+// Forum (topics-enabled) fixtures. FORUM_CHAT has a title; the plain CHAT
+// above stays title-less so structure-extraction tests have both shapes.
+export const FORUM_CHAT = { id: -1009876543210, type: "supergroup", title: "Design Team" };
+
+export const topicMediaUpdate = {
+  update_id: 2001,
+  message: {
+    message_id: 6001,
+    from: SENDER,
+    chat: FORUM_CHAT,
+    date: DATE,
+    message_thread_id: 42,
+    caption: "topic clip",
+    video: {
+      file_id: "BAACAgforum",
+      file_unique_id: "AQADforumClip",
+      file_name: "topic-clip.mp4",
+      mime_type: "video/mp4",
+      file_size: 123456,
+    },
+  },
+};
+
+export const topicCreatedUpdate = {
+  update_id: 2002,
+  message: {
+    message_id: 6002,
+    from: SENDER,
+    chat: FORUM_CHAT,
+    date: DATE,
+    message_thread_id: 7,
+    forum_topic_created: { name: "Releases" },
+  },
+};
+
+export const topicRenamedUpdate = {
+  update_id: 2003,
+  message: {
+    message_id: 6003,
+    from: SENDER,
+    chat: FORUM_CHAT,
+    date: DATE,
+    message_thread_id: 7,
+    forum_topic_edited: { name: "Releases 2026" },
+  },
+};
+
+export const topicIconEditUpdate = {
+  update_id: 2004,
+  message: {
+    message_id: 6004,
+    from: SENDER,
+    chat: FORUM_CHAT,
+    date: DATE,
+    message_thread_id: 7,
+    forum_topic_edited: { icon_custom_emoji_id: "icon1" },
+  },
+};
+
+export const generalTopicMediaUpdate = {
+  update_id: 2005,
+  message: {
+    message_id: 6005,
+    from: SENDER,
+    chat: FORUM_CHAT,
+    date: DATE,
+    message_thread_id: 1,
+    photo: [
+      { file_id: "g-small", file_unique_id: "AgACgeneral", width: 640, height: 360, file_size: 9000 },
+    ],
+  },
+};
+
+export const titledGroupMediaUpdate = {
+  update_id: 2006,
+  message: {
+    message_id: 6006,
+    from: SENDER,
+    chat: { id: -1001234567890, type: "supergroup", title: "Main Team" },
+    date: DATE,
+    document: {
+      file_id: "d-titled",
+      file_unique_id: "AQADdocTitled",
+      file_name: "notes.pdf",
+      mime_type: "application/pdf",
+      file_size: 2048,
+    },
+  },
+};
