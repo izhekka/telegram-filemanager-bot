@@ -166,4 +166,18 @@ mod tests {
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
         assert!(!lock.contains("name = \"libsqlite3-sys\""));
     }
+
+    #[test]
+    fn single_libsql_ffi_amalgamation_in_the_graph() {
+        // Two libsql-ffi versions (e.g. after a grammers bump needing libsql
+        // 0.11) would ship two sqlite3 amalgamations — the same MSVC collision
+        // the libsqlite3-sys guard pins, but invisible to that exact-match check.
+        let lock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
+        assert_eq!(
+            lock.matches("name = \"libsql-ffi\"").count(),
+            1,
+            "two libsql-ffi versions = two sqlite3 amalgamations = MSVC LNK2005"
+        );
+    }
 }
