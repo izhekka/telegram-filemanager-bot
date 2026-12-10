@@ -16,6 +16,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Remembers window size/position/maximized to a per-app file and
+        // restores it before the window shows (first launch: 800x600 default).
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
             use tauri::Manager;
             let app_data = app.path().app_data_dir()?;

@@ -175,7 +175,7 @@ pub async fn seed_peer_via_webhook_toggle(
                     }
                     // Still ambient, or the chat_id itself is invalid: keep
                     // waiting until the deadline; the webhook is restored there.
-                    Ok(Resolution::Ambient(_)) => {}
+                    Ok(Resolution::Ambient) => {}
                     Err(e) => {
                         let _ = re_register_webhook(&http, &api, base_url, cfg).await;
                         return Err(SessionError::Session(format!("seeding: {e}")));

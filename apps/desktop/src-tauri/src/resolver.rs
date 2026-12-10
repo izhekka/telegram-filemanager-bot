@@ -14,7 +14,9 @@ pub fn peer_from_chat_id(chat_id: i64) -> Result<PeerId, String> {
 
 pub enum Resolution {
     Cached(PeerRef),
-    Ambient(PeerRef),
+    /// The session has no hash for the chat (ambient lookups carry hash 0 —
+    /// callers that need a usable ref go through `resolve_or_learn`).
+    Ambient,
 }
 
 /// Mirror of grammers' session lookup so tests can mock it.
@@ -27,7 +29,7 @@ pub async fn resolve(view: &dyn SessionView, chat_id: i64) -> Result<Resolution,
     let id = peer_from_chat_id(chat_id)?;
     Ok(match view.peer_ref(id).await {
         Some(r) => Resolution::Cached(r),
-        None => Resolution::Ambient(id.to_ambient_ref()),
+        None => Resolution::Ambient,
     })
 }
 
@@ -119,7 +121,7 @@ mod tests {
             resolve(&FakeView { hit: false }, -1001234567890)
                 .await
                 .unwrap(),
-            Resolution::Ambient(_)
+            Resolution::Ambient
         ));
         assert!(resolve(&FakeView { hit: true }, 0).await.is_err());
     }

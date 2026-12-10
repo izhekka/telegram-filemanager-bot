@@ -276,7 +276,10 @@ impl ThumbSource for crate::source::GrammersSource {
         let thumbs = match message.media() {
             Some(M::Photo(p)) => p.thumbs(),
             Some(M::Document(d)) => d.thumbs(),
-            _ => Vec::new(),
+            // No media at all (or a non-image media kind): a transient
+            // failure, NOT a negative result — no `.none` marker, or a
+            // catalog row that lost its media could poison the cache.
+            _ => return Err(ThumbFetchError::NoMedia),
         };
         let Some(size) = pick_thumb(&thumbs) else {
             return Err(ThumbFetchError::NoThumb);
