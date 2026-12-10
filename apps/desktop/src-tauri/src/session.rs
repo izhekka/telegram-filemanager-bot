@@ -26,15 +26,10 @@ pub enum SessionError {
     Session(String),
 }
 
-pub fn session_path(app_data: &Path) -> PathBuf {
-    app_data.join("session.sqlite")
-}
-
 /// Per-server MTProto session file. Each server deployment has its own bot
 /// credentials, so sessions must never be shared across servers. The legacy
 /// unnamed `session.sqlite` (single-server era) is NOT adopted: bot sign-in is
-/// silent and automatic, so a fresh session costs nothing user-visible — the
-/// legacy file remains the libsql warmup db opened at app setup.
+/// silent and automatic, so a fresh session costs nothing user-visible.
 pub fn session_path_for(app_data: &Path, server_id: &str) -> PathBuf {
     app_data.join(format!("session-{server_id}.sqlite"))
 }

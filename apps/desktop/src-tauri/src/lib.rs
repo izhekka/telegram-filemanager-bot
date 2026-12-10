@@ -19,24 +19,12 @@ pub fn run() {
             use tauri::Manager;
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
-            // libsql (grammers' session storage) asserts on its first open that
-            // sqlite3_config(SQLITE_CONFIG_SERIALIZED) succeeds — which only
-            // holds while SQLite is still uninitialized. rusqlite (bundled) and
-            // libsql share the same sqlite3 C symbols, so whoever opens a
-            // database first wins the configuration; opening any rusqlite db
-            // first makes libsql panic with "incorrect threading configuration"
-            // (libsql 0.10 local/database.rs:323). Therefore warm the session
-            // storage up FIRST, before the state db below.
-            if let Err(e) = tauri::async_runtime::block_on(crate::session::open_or_create(
-                &crate::session::session_path(&app_data),
-            )) {
-                // Non-fatal: the engine connect flow retries and reports via UI.
-                eprintln!("[libsql warmup] failed: {e}");
-            }
-            let db = std::sync::Arc::new(std::sync::Mutex::new(
-                crate::state::StateDb::open(&crate::state::db_path(&app_data))
-                    .map_err(|e| format!("state db: {e}"))?,
-            ));
+            let db = std::sync::Arc::new(
+                tauri::async_runtime::block_on(crate::state::StateDb::open(&crate::state::db_path(
+                    &app_data,
+                )))
+                .map_err(|e| format!("state db: {e}"))?,
+            );
             let sink = std::sync::Arc::new(crate::commands::TauriSink {
                 app: app.handle().clone(),
             });

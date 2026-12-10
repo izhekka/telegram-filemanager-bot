@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use libsql::{params, Builder, Connection};
 
 pub struct StateDb {
     conn: Connection,
@@ -11,16 +11,13 @@ pub fn db_path(app_data: &Path) -> PathBuf {
 }
 
 impl StateDb {
-    pub fn open(path: &Path) -> Result<StateDb, rusqlite::Error> {
+    pub async fn open(path: &Path) -> Result<StateDb, libsql::Error> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
-                    Some(e.to_string()),
-                )
-            })?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| libsql::Error::ConnectionFailed(format!("create state db dir: {e}")))?;
         }
-        let conn = Connection::open(path)?;
+        let db = Builder::new_local(path).build().await?;
+        let conn = db.connect()?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS downloads (
                  file_unique_id TEXT PRIMARY KEY,
@@ -35,68 +32,73 @@ impl StateDb {
                  detected_at INTEGER NOT NULL,
                  PRIMARY KEY (chat_id, message_id)
              );",
-        )?;
+        )
+        .await?;
         Ok(StateDb { conn })
     }
 
-    pub fn mark_downloaded(
+    pub async fn mark_downloaded(
         &self,
         file_unique_id: &str,
         chat_id: i64,
         message_id: i64,
         path: &str,
-    ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO downloads
-                 (file_unique_id, chat_id, message_id, path, completed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![
-                file_unique_id,
-                chat_id,
-                message_id,
-                path,
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0)
-            ],
-        )?;
+    ) -> Result<(), libsql::Error> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO downloads
+                     (file_unique_id, chat_id, message_id, path, completed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    file_unique_id,
+                    chat_id,
+                    message_id,
+                    path,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0)
+                ],
+            )
+            .await?;
         Ok(())
     }
 
-    pub fn is_downloaded(&self, file_unique_id: &str) -> Result<Option<String>, rusqlite::Error> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT path FROM downloads WHERE file_unique_id = ?1")?;
-        let mut rows = stmt.query(rusqlite::params![file_unique_id])?;
-        match rows.next()? {
+    pub async fn is_downloaded(&self, file_unique_id: &str) -> Result<Option<String>, libsql::Error> {
+        let mut rows = self.conn.query(
+            "SELECT path FROM downloads WHERE file_unique_id = ?1",
+            params![file_unique_id],
+        ).await?;
+        match rows.next().await? {
             Some(row) => Ok(Some(row.get(0)?)),
             None => Ok(None),
         }
     }
 
-    pub fn mark_unavailable(&self, chat_id: i64, message_id: i64) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO unavailable (chat_id, message_id, detected_at)
-             VALUES (?1, ?2, ?3)",
-            rusqlite::params![
-                chat_id,
-                message_id,
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0)
-            ],
-        )?;
+    pub async fn mark_unavailable(&self, chat_id: i64, message_id: i64) -> Result<(), libsql::Error> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO unavailable (chat_id, message_id, detected_at)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    chat_id,
+                    message_id,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0)
+                ],
+            )
+            .await?;
         Ok(())
     }
 
-    pub fn is_unavailable(&self, chat_id: i64, message_id: i64) -> Result<bool, rusqlite::Error> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT 1 FROM unavailable WHERE chat_id = ?1 AND message_id = ?2")?;
-        let mut rows = stmt.query(rusqlite::params![chat_id, message_id])?;
-        Ok(rows.next()?.is_some())
+    pub async fn is_unavailable(&self, chat_id: i64, message_id: i64) -> Result<bool, libsql::Error> {
+        let mut rows = self.conn.query(
+            "SELECT 1 FROM unavailable WHERE chat_id = ?1 AND message_id = ?2",
+            params![chat_id, message_id],
+        ).await?;
+        Ok(rows.next().await?.is_some())
     }
 }
 
@@ -105,53 +107,63 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    fn db() -> (TempDir, StateDb) {
+    async fn db() -> (TempDir, StateDb) {
         let dir = TempDir::new().unwrap();
-        let db = StateDb::open(&dir.path().join("state.sqlite")).unwrap();
+        let db = StateDb::open(&dir.path().join("state.sqlite")).await.unwrap();
         (dir, db)
     }
 
-    #[test]
-    fn download_mark_and_query_roundtrip() {
-        let (_t, db) = db();
-        assert!(db.is_downloaded("u1").unwrap().is_none());
-        db.mark_downloaded("u1", -100, 5, "/tmp/a.mp4").unwrap();
+    #[tokio::test]
+    async fn download_mark_and_query_roundtrip() {
+        let (_t, db) = db().await;
+        assert!(db.is_downloaded("u1").await.unwrap().is_none());
+        db.mark_downloaded("u1", -100, 5, "/tmp/a.mp4").await.unwrap();
         assert_eq!(
-            db.is_downloaded("u1").unwrap().as_deref(),
+            db.is_downloaded("u1").await.unwrap().as_deref(),
             Some("/tmp/a.mp4")
         );
-        assert!(db.is_downloaded("u2").unwrap().is_none());
+        assert!(db.is_downloaded("u2").await.unwrap().is_none());
     }
 
-    #[test]
-    fn download_replaces_on_same_unique_id() {
-        let (_t, db) = db();
-        db.mark_downloaded("u1", -100, 5, "/tmp/a.mp4").unwrap();
-        db.mark_downloaded("u1", -100, 5, "/tmp/b.mp4").unwrap();
+    #[tokio::test]
+    async fn download_replaces_on_same_unique_id() {
+        let (_t, db) = db().await;
+        db.mark_downloaded("u1", -100, 5, "/tmp/a.mp4").await.unwrap();
+        db.mark_downloaded("u1", -100, 5, "/tmp/b.mp4").await.unwrap();
         assert_eq!(
-            db.is_downloaded("u1").unwrap().as_deref(),
+            db.is_downloaded("u1").await.unwrap().as_deref(),
             Some("/tmp/b.mp4")
         );
     }
 
-    #[test]
-    fn unavailable_roundtrip_and_persistence() {
+    #[tokio::test]
+    async fn unavailable_roundtrip_and_persistence() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("state.sqlite");
         {
-            let db = StateDb::open(&path).unwrap();
-            db.mark_unavailable(-100, 7).unwrap();
-            assert!(db.is_unavailable(-100, 7).unwrap());
+            let db = StateDb::open(&path).await.unwrap();
+            db.mark_unavailable(-100, 7).await.unwrap();
+            assert!(db.is_unavailable(-100, 7).await.unwrap());
         }
-        let reopened = StateDb::open(&path).unwrap();
-        assert!(reopened.is_unavailable(-100, 7).unwrap());
+        let reopened = StateDb::open(&path).await.unwrap();
+        assert!(reopened.is_unavailable(-100, 7).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn unavailable_is_keyed_by_chat_and_message() {
+        let (_t, db) = db().await;
+        db.mark_unavailable(-100, 7).await.unwrap();
+        assert!(!db.is_unavailable(-200, 7).await.unwrap());
+        assert!(!db.is_unavailable(-100, 8).await.unwrap());
     }
 
     #[test]
-    fn unavailable_is_keyed_by_chat_and_message() {
-        let (_t, db) = db();
-        db.mark_unavailable(-100, 7).unwrap();
-        assert!(!db.is_unavailable(-200, 7).unwrap());
-        assert!(!db.is_unavailable(-100, 8).unwrap());
+    fn no_second_bundled_sqlite_stack_in_the_graph() {
+        // Two bundled sqlite3 amalgamations (libsql-ffi from grammers-session
+        // + libsqlite3-sys) export identical sqlite3_* symbols and collide on
+        // the MSVC linker — spec 2026-12-10 release-desktop-ci-fixes, Part 2.
+        let lock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
+        assert!(!lock.contains("name = \"libsqlite3-sys\""));
     }
 }

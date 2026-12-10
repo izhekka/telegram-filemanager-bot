@@ -15,7 +15,7 @@ use crate::types::MediaFileRow;
 
 pub struct AppState {
     pub settings: Mutex<Vec<ServerEntry>>,
-    pub db: Arc<Mutex<StateDb>>,
+    pub db: Arc<StateDb>,
     pub queue: Arc<Queue>,
     /// Connected MTProto engines keyed by server id. The wrapped Engine must
     /// stay alive: it holds the grammers updates receiver the runner writes to.
@@ -323,16 +323,19 @@ pub async fn load_catalog(
         .list_files(&params)
         .await
         .map_err(|e| e.to_string())?;
-    // Enrich with local state; never hold the db lock across the await above.
-    let db = state.db.lock().unwrap();
+    // Enrich with local state; the db is lock-free (Connection is Send+Sync).
     let mut rows = Vec::with_capacity(res.data.len());
     for row in res.data {
-        let downloaded = db
+        let downloaded = state
+            .db
             .is_downloaded(&row.file_unique_id)
+            .await
             .unwrap_or(None)
             .is_some();
-        let unavailable = db
+        let unavailable = state
+            .db
             .is_unavailable(row.chat_id, row.message_id)
+            .await
             .unwrap_or(false);
         rows.push(CatalogRow {
             row,
@@ -478,9 +481,10 @@ mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let db = Arc::new(Mutex::new(
-            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
-        ));
+        let db = Arc::new(
+            tauri::async_runtime::block_on(StateDb::open(&tmp.path().join("state.sqlite")))
+                .unwrap(),
+        );
         app.manage(AppState {
             settings: Mutex::new(vec![ServerEntry {
                 id: "srv-test".into(),
@@ -570,7 +574,7 @@ mod tests {
 
     /// Managed state for webview-shape tests: one server whose bearer key is a
     /// distinctive secret that must never appear in any response.
-    fn shape_test_app() -> tauri::App<tauri::test::MockRuntime> {
+    async fn shape_test_app() -> tauri::App<tauri::test::MockRuntime> {
         let app = tauri::test::mock_builder()
             .invoke_handler(tauri::generate_handler![
                 list_servers,
@@ -580,9 +584,7 @@ mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let db = Arc::new(Mutex::new(
-            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
-        ));
+        let db = Arc::new(StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap());
         app.manage(AppState {
             settings: Mutex::new(vec![ServerEntry {
                 id: "srv-shape".into(),
@@ -633,7 +635,7 @@ mod tests {
     /// response shapes are exactly `{id, api_base_url}` / `{configured}`.
     #[tokio::test]
     async fn server_responses_never_contain_the_bearer_key() {
-        let app = shape_test_app();
+        let app = shape_test_app().await;
         let servers = invoke_on(&app, "list_servers").await;
         assert!(servers.contains("srv-shape"), "{servers}");
         assert!(servers.contains("shape.local"), "{servers}");

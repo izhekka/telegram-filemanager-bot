@@ -90,7 +90,7 @@ pub struct Queue {
     tx: tokio::sync::mpsc::Sender<DownloadItem>,
     rx: Mutex<Option<tokio::sync::mpsc::Receiver<DownloadItem>>>,
     resolver: Arc<dyn SourceResolver>,
-    state: Arc<Mutex<StateDb>>,
+    state: Arc<StateDb>,
     sleeper: Arc<dyn Sleeper>,
     space: Arc<dyn SpaceProbe>,
     sink: Arc<dyn EventSink>,
@@ -104,7 +104,7 @@ impl Queue {
     /// Channel capacity: v1 usage enqueues one row per click, so a 1024-deep
     /// queue cannot realistically overflow (`enqueue` drops on overflow, by design).
     pub fn new(
-        state: Arc<Mutex<StateDb>>,
+        state: Arc<StateDb>,
         sleeper: Arc<dyn Sleeper>,
         space: Arc<dyn SpaceProbe>,
         sink: Arc<dyn EventSink>,
@@ -230,11 +230,7 @@ impl Queue {
             match source.fetch_size(chat_id, message_id).await {
                 Ok(Some(info)) => break info,
                 Ok(None) => {
-                    let _ = self
-                        .state
-                        .lock()
-                        .unwrap()
-                        .mark_unavailable(chat_id, message_id);
+                    let _ = self.state.mark_unavailable(chat_id, message_id).await;
                     self.sink.emit(&DownloadEvent::Unavailable { id });
                     *self.current.lock().unwrap() = None;
                     return;
@@ -378,12 +374,15 @@ impl Queue {
                 *self.current.lock().unwrap() = None;
                 return;
             }
-            let _ = self.state.lock().unwrap().mark_downloaded(
-                &file_unique_id,
-                chat_id,
-                message_id,
-                &final_path.to_string_lossy(),
-            );
+            let _ = self
+                .state
+                .mark_downloaded(
+                    &file_unique_id,
+                    chat_id,
+                    message_id,
+                    &final_path.to_string_lossy(),
+                )
+                .await;
             self.sink.emit(&DownloadEvent::Done {
                 id,
                 path: final_path,
@@ -737,7 +736,7 @@ mod tests {
     struct Fixture {
         _tmp: TempDir,
         dir: PathBuf,
-        db: Arc<Mutex<StateDb>>,
+        db: Arc<StateDb>,
         sink: Arc<VecSink>,
         sleeper: Arc<InstantSleeper>,
         source: Arc<MockSource>,
@@ -748,9 +747,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("downloads");
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Arc::new(Mutex::new(
-            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
-        ));
+        let db = Arc::new(StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap());
         let sink = Arc::new(VecSink::new());
         let sleeper = Arc::new(InstantSleeper::new());
         let source = Arc::new(MockSource::new());
@@ -797,8 +794,8 @@ mod tests {
                 .count_matching(|e| matches!(e, DownloadEvent::Done { .. })),
             2
         );
-        assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_some());
-        assert!(f.db.lock().unwrap().is_downloaded("u2").unwrap().is_some());
+        assert!(f.db.is_downloaded("u1").await.unwrap().is_some());
+        assert!(f.db.is_downloaded("u2").await.unwrap().is_some());
         for entry in std::fs::read_dir(&f.dir).unwrap() {
             assert!(!entry.unwrap().path().to_string_lossy().ends_with(".part"));
         }
@@ -944,7 +941,7 @@ mod tests {
         );
         assert!(f.sleeper.sleeps().contains(&120));
         assert!(f.source.skips.lock().unwrap().contains(&1)); // resumed at the boundary
-        assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_some());
+        assert!(f.db.is_downloaded("u1").await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -965,13 +962,8 @@ mod tests {
                 .count_matching(|e| matches!(e, DownloadEvent::Unavailable { .. })),
             1
         );
-        assert!(
-            f.db.lock()
-                .unwrap()
-                .is_unavailable(-1001234567890, 1)
-                .unwrap()
-        );
-        assert!(f.db.lock().unwrap().is_downloaded("u2").unwrap().is_some());
+        assert!(f.db.is_unavailable(-1001234567890, 1).await.unwrap());
+        assert!(f.db.is_downloaded("u2").await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -1067,9 +1059,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("downloads");
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Arc::new(Mutex::new(
-            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
-        ));
+        let db = Arc::new(StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap());
         let sink = Arc::new(VecSink::new());
         let source = Arc::new(MockSource::new());
         source.add(1, 1_000_000, vec![chunk(1024)], None);
@@ -1112,7 +1102,7 @@ mod tests {
         assert!(f.sleeper.sleeps().contains(&1));
         // Exactly one extra stream attempt (3 max per item).
         assert!(f.source.stream_calls(1) <= 3);
-        assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_some());
+        assert!(f.db.is_downloaded("u1").await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -1132,7 +1122,7 @@ mod tests {
                 .count_matching(|e| matches!(e, DownloadEvent::Failed { .. })),
             1
         );
-        assert!(f.db.lock().unwrap().is_downloaded("u1").unwrap().is_none());
+        assert!(f.db.is_downloaded("u1").await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -1140,9 +1130,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("downloads");
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Arc::new(Mutex::new(
-            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
-        ));
+        let db = Arc::new(StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap());
         let sink = Arc::new(VecSink::new());
         let src_a = Arc::new(MockSource::new());
         let src_b = Arc::new(MockSource::new());
@@ -1191,9 +1179,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("downloads");
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Arc::new(Mutex::new(
-            StateDb::open(&tmp.path().join("state.sqlite")).unwrap(),
-        ));
+        let db = Arc::new(StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap());
         let sink = Arc::new(VecSink::new());
         let src_a = Arc::new(MockSource::new());
         src_a.add(2, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
