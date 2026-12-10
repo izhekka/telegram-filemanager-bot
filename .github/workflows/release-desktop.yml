@@ -1,0 +1,49 @@
+# Desktop release: bump version in apps/desktop/src-tauri/tauri.conf.json on
+# main, then run this workflow from the main branch. Tag collisions fail loudly.
+name: release-desktop
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    # releases only ever go out from main
+    if: github.ref_name == 'main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows NSIS bundle
+        run: pnpm --filter desktop tauri build --bundles nsis
+
+      - name: Read app version
+        id: version
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          case "$version" in undefined|null|"" )
+            echo "::error::missing version in apps/desktop/src-tauri/tauri.conf.json" >&2
+            exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "desktop-v${{ steps.version.outputs.version }}" --target "$GITHUB_SHA" --generate-notes "apps/desktop/src-tauri/target/release/bundle/nsis/*.exe"
