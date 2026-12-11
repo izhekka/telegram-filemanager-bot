@@ -12,9 +12,17 @@ import PreviewPanel from "./components/PreviewPanel";
 import SearchBar from "./components/SearchBar";
 import ServerFormScreen from "./components/ServerFormScreen";
 import SettingsScreen from "./components/SettingsScreen";
-import SortMenu from "./components/SortMenu";
+import TopicSections from "./components/TopicSections";
 import { MEDIA_TYPES } from "@tgarchive/shared";
-import { sortRows, type CatalogRow, type SortMode } from "./catalog";
+import {
+  groupByTopic,
+  nextSort,
+  sortRows,
+  type CatalogRow,
+  type SortKey,
+  type TableSort,
+} from "./catalog";
+import type { ColumnWidths } from "./lib/tableColumns";
 import {
   deleteServer,
   enqueueDownload,
@@ -60,8 +68,24 @@ function Main() {
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const clamp = (v: number, lo: number, hi: number) =>
     Math.min(hi, Math.max(lo, v));
-  const [sortMode, setSortMode] = useState<SortMode>("default");
-  const sortedRows = useMemo(() => sortRows(rows, sortMode), [rows, sortMode]);
+  // Table layout (persisted): header sort, resized columns, closed sections.
+  const [sort, setSort] = useState<TableSort | null>(null);
+  const [columnWidths, setColumnWidths] = useState<ColumnWidths>({});
+  const [collapsedSections, setCollapsedSections] = useState<string[]>([]);
+  // Sort first so it holds inside every topic section.
+  const sortedRows = useMemo(() => sortRows(rows, sort), [rows, sort]);
+  const sections = useMemo(() => groupByTopic(sortedRows), [sortedRows]);
+  // Topic names of the selected group, from the chats list.
+  const topicNames = useMemo(() => {
+    const list = selectedServerId === null ? undefined : chatsByServer[selectedServerId];
+    const m = new Map<number, string>();
+    if (Array.isArray(list)) {
+      for (const c of list) {
+        if (c.parent_id === selectedChatId && c.name) m.set(c.id, c.name);
+      }
+    }
+    return m;
+  }, [chatsByServer, selectedServerId, selectedChatId]);
   // Ids of downloads running on the yt-dlp lane (no pause/resume there).
   const [ytIds, setYtIds] = useState<Set<string>>(new Set());
   const chosenDirRef = useRef(chosenDir);
@@ -93,6 +117,9 @@ function Main() {
         setExpandedIds(restored.expandedServerIds);
         setSidebarWidth(restored.sidebarWidth);
         setVisibleTypes(restored.visibleTypes);
+        setSort(restored.sort);
+        setColumnWidths(restored.columnWidths);
+        setCollapsedSections(restored.collapsedSections);
         setHydrated(true);
       })
       .catch(() => {
@@ -120,8 +147,21 @@ function Main() {
       expandedServerIds: expandedIds,
       sidebarWidth,
       visibleTypes,
+      collapsedSections,
+      columnWidths,
+      sort,
     });
-  }, [hydrated, selectedServerId, selectedChatId, expandedIds, sidebarWidth, visibleTypes]);
+  }, [
+    hydrated,
+    selectedServerId,
+    selectedChatId,
+    expandedIds,
+    sidebarWidth,
+    visibleTypes,
+    collapsedSections,
+    columnWidths,
+    sort,
+  ]);
 
   // Fetch groups when a server is newly expanded (refetch on every expand).
   const prevExpandedRef = useRef<string[]>([]);
@@ -137,6 +177,17 @@ function Main() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandedIds]);
+
+  // A restored selection on a collapsed server still needs its chats list
+  // (topic names for the file sections).
+  useEffect(() => {
+    const id = selectedServerId;
+    if (id === null || chatsByServer[id] !== undefined) return;
+    setChatsByServer((m) => ({ ...m, [id]: "loading" }));
+    void fetchChats(id)
+      .then((chats: ChatRow[]) => setChatsByServer((m) => ({ ...m, [id]: chats })))
+      .catch(() => setChatsByServer((m) => ({ ...m, [id]: "failed" })));
+  }, [selectedServerId, chatsByServer]);
 
   const refresh = useCallback(
     async (
@@ -336,6 +387,17 @@ function Main() {
       .map((r) => [r.row.file_unique_id, r.row.file_name as string]),
   );
 
+  const tableProps = {
+    widths: columnWidths,
+    sort,
+    onSort: (k: SortKey) => setSort((s) => nextSort(s, k)),
+    onResize: (k: SortKey, w: number) => setColumnWidths((m) => ({ ...m, [k]: w })),
+    onDownload: (r: CatalogRow["row"][]) => void onDownload(r),
+    onOpenLink,
+    selectedUniqueId: selectedRow?.row.file_unique_id ?? null,
+    onSelect: setSelectedRow,
+  };
+
   if (settingsOpen) {
     return (
       <SettingsScreen
@@ -415,7 +477,6 @@ function Main() {
         <main className="flex min-h-0 flex-1 flex-col overflow-auto p-3">
           <div className="mb-3 flex h-9 items-center gap-2 rounded-md bg-muted/40 px-2">
             <SearchBar onSearch={setQ} />
-            <SortMenu mode={sortMode} onChange={setSortMode} />
           </div>
           {loading && rows.length === 0 ? (
             // First load: centered spinner instead of an empty table.
@@ -433,13 +494,18 @@ function Main() {
               {selectedServerId !== null && !loading && !catalogError && rows.length === 0 && (
                 <p className="text-muted-foreground">No files in the catalog yet.</p>
               )}
-              <FileTable
-                rows={sortedRows}
-                onDownload={(r) => void onDownload(r)}
-                onOpenLink={onOpenLink}
-                selectedUniqueId={selectedRow?.row.file_unique_id ?? null}
-                onSelect={setSelectedRow}
-              />
+              {sections === null ? (
+                <FileTable rows={sortedRows} {...tableProps} />
+              ) : (
+                <TopicSections
+                  chatId={selectedChatId}
+                  sections={sections}
+                  topicNames={topicNames}
+                  collapsed={collapsedSections}
+                  onCollapsedChange={setCollapsedSections}
+                  table={tableProps}
+                />
+              )}
             </div>
           )}
         </main>

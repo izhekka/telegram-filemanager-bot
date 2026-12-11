@@ -17,6 +17,7 @@ function makeRow(
       id: "00000000-0000-0000-0000-000000000001",
       chat_id: 1,
       message_id: 1,
+      message_thread_id: null,
       media_type: "photo",
       file_unique_id: "uniq1",
       file_name: "holiday.jpg",

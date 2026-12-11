@@ -46,6 +46,8 @@ const MOCK_CATALOG: CatalogRow[] = SPECS.map((s, i) => ({
     id: `00000000-0000-4000-8000-00000000000${(i + 1).toString().padStart(2, "0")}`,
     chat_id: i < 6 ? -100111 : -100222,
     message_id: 1000 + i,
+    // Design Team (first 6 rows) is a forum: General + topics 42 and 43.
+    message_thread_id: i < 2 ? null : i < 4 ? 42 : i < 6 ? 43 : null,
     media_type: s.media_type,
     file_unique_id: `mock-uniq-${i + 1}`,
     file_name: s.file_name,
@@ -53,7 +55,7 @@ const MOCK_CATALOG: CatalogRow[] = SPECS.map((s, i) => ({
     file_size: s.file_size,
     media_group_id: null,
     sender_user_id: 7,
-    sender_name: "Demo Sender",
+    sender_name: ["Demo Sender", "Ann Lee", "Max Rowe"][i % 3],
     caption: s.caption ?? null,
     message_date: s.message_date,
     created_at: s.message_date,
@@ -86,7 +88,8 @@ const CHATS: Record<
   "srv-1": [
     { id: -100111, parent_id: 0, name: "Design Team" },
     { id: -100222, parent_id: 0, name: "Releases" },
-    { id: 42, parent_id: -100111, name: null },
+    { id: 42, parent_id: -100111, name: "Design Reviews" },
+    { id: 43, parent_id: -100111, name: null },
   ],
   "srv-2": [{ id: -100333, parent_id: 0, name: "Beta Group" }],
 };

@@ -692,6 +692,7 @@ mod tests {
             id: format!("row-{message_id}"),
             chat_id: -1001234567890,
             message_id,
+            message_thread_id: None,
             media_type: "video".into(),
             file_unique_id: format!("u{message_id}"),
             file_name: Some(file_name.into()),

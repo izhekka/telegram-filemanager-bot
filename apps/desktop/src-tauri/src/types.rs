@@ -5,6 +5,8 @@ pub struct MediaFileRow {
     pub id: String,
     pub chat_id: i64,
     pub message_id: i64,
+    #[serde(default)]
+    pub message_thread_id: Option<i64>,
     pub media_type: String,
     pub file_unique_id: String,
     #[serde(default)]
@@ -83,5 +85,21 @@ impl ApiError {
             (500, Some("config_missing")) => ApiError::ConfigMissing,
             _ => ApiError::Server(format!("HTTP {status}: {body}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = r#"{"id":"1","chat_id":1,"message_id":1,"media_type":"photo","file_unique_id":"u","message_date":"d","created_at":"d","updated_at":"d""#;
+
+    #[test]
+    fn row_reads_message_thread_id_and_defaults_to_none() {
+        let with: MediaFileRow =
+            serde_json::from_str(&format!("{BASE},\"message_thread_id\":42}}")).unwrap();
+        assert_eq!(with.message_thread_id, Some(42));
+        let without: MediaFileRow = serde_json::from_str(&format!("{BASE}}}")).unwrap();
+        assert_eq!(without.message_thread_id, None);
     }
 }

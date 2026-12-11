@@ -82,6 +82,9 @@ test("mount does not wipe a previously persisted ui state (persist waits for res
     selectedChatId: null,
     expandedServerIds: ["srv-1"],
     sidebarWidth: 160,
+    collapsedSections: [],
+    columnWidths: {},
+    sort: null,
   });
 });
 
@@ -137,6 +140,7 @@ function rowFor(name: string, chatId: number): CatalogRow {
       id: `row-${name}`,
       chat_id: chatId,
       message_id: 1,
+      message_thread_id: null,
       media_type: "document",
       file_unique_id: `uniq-${name}`,
       file_name: name,
@@ -286,6 +290,7 @@ test("download on a YouTube link row uses the yt lane, not the MTProto queue", a
       id: "00000000-0000-0000-0000-0000000000aa",
       chat_id: -100111,
       message_id: 900,
+      message_thread_id: null,
       media_type: "link",
       file_unique_id: "lnk-yt-1",
       file_name: "https://youtu.be/dQw4w9WgXcQ",
@@ -423,4 +428,60 @@ test("all types hidden shows an empty catalog without fetching", async () => {
   await screen.findByText("No files in the catalog yet.");
   // The empty types list must never reach the server (it would 400).
   expect(mocked.loadCatalog).not.toHaveBeenCalled();
+});
+
+const withUi = () =>
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({ selectedServerId: "srv-1", selectedChatId: -100111, expandedServerIds: [] }),
+  );
+
+test("a forum chat renders topic sections; a plain chat renders one table", async () => {
+  const inTopic = (name: string, thread: number | null) => {
+    const r = rowFor(name, -100111);
+    r.row.message_thread_id = thread;
+    r.row.id = `row-${name}`;
+    return r;
+  };
+  mocked.loadCatalog.mockResolvedValue([inTopic("a.pdf", 7), inTopic("b.pdf", null)]);
+  mocked.fetchChats.mockResolvedValue([
+    { id: -100111, parent_id: 0, name: "Design Team" },
+    { id: 7, parent_id: -100111, name: "Releases" },
+  ]);
+  withUi();
+  const { unmount } = render(<App />);
+  await screen.findByText("a.pdf");
+  expect(screen.getByRole("button", { name: /General/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Releases/ })).toBeInTheDocument();
+  unmount();
+
+  mocked.loadCatalog.mockResolvedValue([inTopic("a.pdf", null), inTopic("b.pdf", null)]);
+  render(<App />);
+  await screen.findByText("a.pdf");
+  expect(screen.queryByRole("button", { name: /General/ })).not.toBeInTheDocument();
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+});
+
+test("clicking a header sorts and the choice is saved", async () => {
+  const user = userEvent.setup();
+  mocked.loadCatalog.mockResolvedValue([rowFor("b.pdf", -100111), rowFor("a.pdf", -100111)]);
+  withUi();
+  render(<App />);
+  await screen.findByText("a.pdf");
+  await user.click(screen.getByRole("button", { name: /^file name/i }));
+  const names = screen.getAllByRole("row").slice(1).map((tr) => tr.textContent);
+  expect(names[0]).toContain("a.pdf");
+  await vi.waitFor(() =>
+    expect(JSON.parse(localStorage.getItem("tgarchive-ui-state-v1")!).sort).toEqual({
+      key: "name",
+      dir: "asc",
+    }),
+  );
+});
+
+test("the Sort dropdown is gone", async () => {
+  withUi();
+  render(<App />);
+  await vi.waitFor(() => expect(mocked.loadCatalog).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: /^sort/i })).not.toBeInTheDocument();
 });

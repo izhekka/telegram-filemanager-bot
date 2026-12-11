@@ -1,4 +1,11 @@
-import { albumCaption, groupAlbums, sortRows, type CatalogRow } from "./catalog";
+import {
+  albumCaption,
+  groupAlbums,
+  groupByTopic,
+  nextSort,
+  sortRows,
+  type CatalogRow,
+} from "./catalog";
 
 function r(id: string, media_group_id: string | null, caption: string | null = null): CatalogRow {
   return {
@@ -6,6 +13,7 @@ function r(id: string, media_group_id: string | null, caption: string | null = n
       id,
       chat_id: -100,
       message_id: 1,
+      message_thread_id: null,
       media_type: "photo",
       file_unique_id: `u-${id}`,
       file_name: "a.jpg",
@@ -44,39 +52,45 @@ test("solo rows with no group stay single", () => {
   expect(groups.every((g) => !g.isAlbum)).toBe(true);
 });
 
-test("sortRows: default keeps API order", () => {
-  const rows = [r("2", null), r("1", null)];
-  expect(sortRows(rows, "default").map((x) => x.row.id)).toEqual(["2", "1"]);
+const mk = (over: Partial<CatalogRow["row"]>): CatalogRow => {
+  const x = r(over.id ?? "x", null);
+  x.row = { ...x.row, ...over };
+  return x;
+};
+
+test("sortRows: asc/desc per key, null keeps order, link size counts as 0", () => {
+  const a = mk({ id: "a", file_name: "b", file_size: 20, media_type: "photo", sender_name: "Zed", message_date: "2026-01-02" });
+  const b = mk({ id: "b", file_name: "a", file_size: null, media_type: "link", sender_name: "Amy", message_date: "2026-01-03" });
+  const rows = [a, b];
+  expect(sortRows(rows, null)).toBe(rows);
+  expect(sortRows(rows, { key: "name", dir: "asc" })).toEqual([b, a]);
+  expect(sortRows(rows, { key: "size", dir: "asc" })).toEqual([b, a]);
+  expect(sortRows(rows, { key: "size", dir: "desc" })).toEqual([a, b]);
+  expect(sortRows(rows, { key: "date", dir: "desc" })).toEqual([b, a]);
+  expect(sortRows(rows, { key: "user", dir: "asc" })).toEqual([b, a]);
+  expect(sortRows(rows, { key: "type", dir: "asc" })).toEqual([b, a]);
 });
 
-test("sortRows: name sorts by display name asc, null falls back to unique id", () => {
-  const a = r("a", null);
-  const b = r("b", null);
-  b.row.file_name = "zeta.mp4";
-  const c = r("c", null);
-  c.row.file_name = null;
-  c.row.file_unique_id = "m-uid";
-  expect(sortRows([b, a, c], "name").map((x) => x.row.id)).toEqual(["a", "c", "b"]);
+test("sortRows: name falls back to the unique id when file_name is null", () => {
+  const a = mk({ id: "a", file_name: "zeta" });
+  const n = mk({ id: "n", file_name: null, file_unique_id: "m-uid" });
+  expect(sortRows([a, n], { key: "name", dir: "asc" })).toEqual([n, a]);
 });
 
-test("sortRows: size sorts desc, null sizes count as 0", () => {
-  const big = r("big", null);
-  big.row.file_size = 100;
-  const small = r("small", null);
-  small.row.file_size = 2;
-  const none = r("none", null);
-  none.row.file_size = null;
-  expect(sortRows([none, big, small], "size").map((x) => x.row.id)).toEqual([
-    "big",
-    "small",
-    "none",
-  ]);
+test("nextSort cycles asc → desc → off and restarts on a new key", () => {
+  expect(nextSort(null, "name")).toEqual({ key: "name", dir: "asc" });
+  expect(nextSort({ key: "name", dir: "asc" }, "name")).toEqual({ key: "name", dir: "desc" });
+  expect(nextSort({ key: "name", dir: "desc" }, "name")).toBeNull();
+  expect(nextSort({ key: "name", dir: "desc" }, "size")).toEqual({ key: "size", dir: "asc" });
 });
 
-test("sortRows: date sorts newest first", () => {
-  const old = r("old", null);
-  old.row.message_date = "2026-01-01T00:00:00Z";
-  const now = r("now", null);
-  now.row.message_date = "2026-12-09T00:00:00Z";
-  expect(sortRows([old, now], "date").map((x) => x.row.id)).toEqual(["now", "old"]);
+test("groupByTopic: null without topics; General first, then by thread id", () => {
+  expect(groupByTopic([mk({ message_thread_id: null })])).toBeNull();
+  const g = mk({ id: "g", message_thread_id: null });
+  const t9 = mk({ id: "t9", message_thread_id: 9 });
+  const t2 = mk({ id: "t2", message_thread_id: 2 });
+  const s = groupByTopic([t9, g, t2])!;
+  expect(s.map((x) => x.id)).toEqual(["general", "2", "9"]);
+  expect(s[0].rows).toEqual([g]);
+  expect(s[1].threadId).toBe(2);
 });

@@ -56,7 +56,7 @@ test("fetch_chats returns group + topic rows for the server; unknown id rejects"
     parent_id: number;
     name: string | null;
   }[];
-  expect(chats).toHaveLength(3); // two groups + one topic row (groups filtered in the UI)
+  expect(chats).toHaveLength(4); // two groups + two topic rows (groups filtered in the UI)
   expect(chats.filter((c) => c.parent_id === 0)).toHaveLength(2);
   expect(chats.some((c) => c.name === null)).toBe(true);
   await expect(invoke("fetch_chats", { server_id: "nope" })).rejects.toThrow();

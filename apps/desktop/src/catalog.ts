@@ -3,6 +3,7 @@ export interface CatalogRow {
     id: string;
     chat_id: number;
     message_id: number;
+    message_thread_id: number | null;
     media_type: string;
     file_unique_id: string;
     file_name: string | null;
@@ -53,23 +54,70 @@ export function albumCaption(group: AlbumGroup): string | null {
   return null;
 }
 
-export type SortMode = "default" | "name" | "size" | "date";
+export type SortKey = "type" | "name" | "size" | "date" | "user";
+export interface TableSort {
+  key: SortKey;
+  dir: "asc" | "desc";
+}
 
-/** Client-side sort of the loaded rows; "default" preserves API order. */
-export function sortRows(rows: CatalogRow[], mode: SortMode): CatalogRow[] {
-  if (mode === "default") return rows;
-  const sorted = [...rows];
-  const displayName = (r: CatalogRow) => r.row.file_name ?? r.row.file_unique_id;
-  switch (mode) {
+const sortValue = (r: CatalogRow, key: SortKey): string | number => {
+  switch (key) {
+    case "type":
+      return r.row.media_type;
     case "name":
-      sorted.sort((x, y) => displayName(x).localeCompare(displayName(y)));
-      break;
+      return (r.row.file_name ?? r.row.file_unique_id).toLowerCase();
+    // Links show "-" for size: they sort as 0.
     case "size":
-      sorted.sort((x, y) => (y.row.file_size ?? 0) - (x.row.file_size ?? 0));
-      break;
+      return r.row.media_type === "link" ? 0 : (r.row.file_size ?? 0);
     case "date":
-      sorted.sort((x, y) => y.row.message_date.localeCompare(x.row.message_date));
-      break;
+      return r.row.message_date;
+    case "user":
+      return (r.row.sender_name ?? "").toLowerCase();
   }
-  return sorted;
+};
+
+/** Client-side sort of the loaded rows; null preserves API order. */
+export function sortRows(rows: CatalogRow[], sort: TableSort | null): CatalogRow[] {
+  if (sort === null) return rows;
+  const sign = sort.dir === "asc" ? 1 : -1;
+  return [...rows].sort((x, y) => {
+    const a = sortValue(x, sort.key);
+    const b = sortValue(y, sort.key);
+    return (
+      sign *
+      (typeof a === "number" && typeof b === "number"
+        ? a - b
+        : String(a).localeCompare(String(b)))
+    );
+  });
+}
+
+/** Header click: asc → desc → off; a different key starts at asc. */
+export function nextSort(cur: TableSort | null, key: SortKey): TableSort | null {
+  if (cur === null || cur.key !== key) return { key, dir: "asc" };
+  return cur.dir === "asc" ? { key, dir: "desc" } : null;
+}
+
+export interface TopicSection {
+  id: string;
+  threadId: number | null;
+  rows: CatalogRow[];
+}
+
+/** Sections by topic: "General" (no thread) first, then by thread id.
+ *  null when no row has a thread id → the caller shows one plain table. */
+export function groupByTopic(rows: CatalogRow[]): TopicSection[] | null {
+  if (!rows.some((r) => r.row.message_thread_id !== null)) return null;
+  const byThread = new Map<number | null, CatalogRow[]>();
+  for (const r of rows) {
+    const k = r.row.message_thread_id;
+    byThread.set(k, [...(byThread.get(k) ?? []), r]);
+  }
+  return [...byThread.entries()]
+    .sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : a - b))
+    .map(([threadId, rs]) => ({
+      id: threadId === null ? "general" : String(threadId),
+      threadId,
+      rows: rs,
+    }));
 }

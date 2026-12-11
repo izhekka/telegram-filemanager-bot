@@ -1,4 +1,6 @@
 import { MEDIA_TYPES } from "@tgarchive/shared";
+import type { SortKey, TableSort } from "../catalog";
+import type { ColumnWidths } from "./tableColumns";
 
 /**
  * Persisted left-panel UI state (requirement 7): what servers are
@@ -14,7 +16,15 @@ export interface UiState {
   sidebarWidth: number;
   /** File types shown in the filter panel/catalog; undefined = all. */
   visibleTypes?: string[];
+  /** Closed topic sections ("<chatId>:<id>"); absent = open, so new ones open. */
+  collapsedSections: string[];
+  /** Resized column widths by column key; absent = default. */
+  columnWidths: ColumnWidths;
+  /** Active header sort; null = API order. */
+  sort: TableSort | null;
 }
+
+const SORT_KEYS = ["type", "name", "size", "date", "user"];
 
 const KEY = "tgarchive-ui-state-v1";
 
@@ -23,6 +33,9 @@ const DEFAULTS: UiState = {
   selectedChatId: null,
   expandedServerIds: [],
   sidebarWidth: 160,
+  collapsedSections: [],
+  columnWidths: {},
+  sort: null,
 };
 
 /**
@@ -61,7 +74,30 @@ function rawLoad(serverIds: string[]): UiState {
     const visibleTypes = Array.isArray(o.visibleTypes)
       ? o.visibleTypes.filter((x): x is string => typeof x === "string")
       : undefined;
-    return { selectedServerId, selectedChatId, expandedServerIds, sidebarWidth, visibleTypes };
+    const collapsedSections = Array.isArray(o.collapsedSections)
+      ? o.collapsedSections.filter((x): x is string => typeof x === "string")
+      : [];
+    const columnWidths: ColumnWidths = {};
+    if (typeof o.columnWidths === "object" && o.columnWidths !== null) {
+      for (const [k, v] of Object.entries(o.columnWidths)) {
+        if (typeof v === "number" && Number.isFinite(v)) columnWidths[k] = v;
+      }
+    }
+    const sv = o.sort as { key?: unknown; dir?: unknown } | null | undefined;
+    const sort: TableSort | null =
+      sv && SORT_KEYS.includes(sv.key as string) && (sv.dir === "asc" || sv.dir === "desc")
+        ? { key: sv.key as SortKey, dir: sv.dir }
+        : null;
+    return {
+      selectedServerId,
+      selectedChatId,
+      expandedServerIds,
+      sidebarWidth,
+      visibleTypes,
+      collapsedSections,
+      columnWidths,
+      sort,
+    };
   } catch {
     return { ...DEFAULTS };
   }

@@ -1,48 +1,23 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
-import type { CatalogRow } from "../catalog";
 import { formatDate } from "../lib/format";
 import FileTable from "./FileTable";
+import { makeRow } from "../testing/makeRow";
 
-function makeRow(
-  overrides: Partial<CatalogRow["row"]> = {},
-  flags: { unavailable?: boolean; downloaded?: boolean } = {},
-): CatalogRow {
-  return {
-    row: {
-      id: "00000000-0000-0000-0000-000000000001",
-      chat_id: 1,
-      message_id: 1,
-      media_type: "photo",
-      file_unique_id: "uniq1",
-      file_name: "holiday.jpg",
-      mime_type: "image/jpeg",
-      file_size: 2 * 1024 * 1024,
-      media_group_id: null,
-      sender_user_id: null,
-      sender_name: "Ann",
-      caption: null,
-      message_date: "2026-01-02T03:04:05Z",
-      created_at: "2026-01-02T03:04:09Z",
-      updated_at: "2026-01-02T03:04:09Z",
-      ...overrides,
-    },
-    downloaded: false,
-    unavailable: false,
-    ...flags,
-  };
-}
+// Controlled-layout props every render needs.
+const layout = { widths: {}, sort: null, onSort: vi.fn(), onResize: vi.fn() };
 
-test("renders the five columns", () => {
-  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
-  for (const label of ["Type", "File name", "Size", "Created at", "Actions"]) {
+
+test("renders the six columns", () => {
+  render(<FileTable {...layout} rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
+  for (const label of ["Type", "File name", "Size", "Created at", "Username", "Actions"]) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
 });
 
 test("row shows type dot, name, size, date", () => {
-  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
+  render(<FileTable {...layout} rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
   const nameCell = screen.getByText("holiday.jpg");
   const row = nameCell.closest("tr")!;
   const dot = row.querySelector<HTMLElement>("span.bg-dot-photo");
@@ -60,7 +35,7 @@ test("download button calls onDownload with the row once", async () => {
   const user = userEvent.setup();
   const onDownload = vi.fn();
   const r = makeRow();
-  render(<FileTable rows={[r]} onDownload={onDownload} selectedUniqueId={null} onSelect={vi.fn()} />);
+  render(<FileTable {...layout} rows={[r]} onDownload={onDownload} selectedUniqueId={null} onSelect={vi.fn()} />);
   await user.click(screen.getByTitle("Download"));
   expect(onDownload).toHaveBeenCalledTimes(1);
   expect(onDownload).toHaveBeenCalledWith([r.row]);
@@ -70,7 +45,7 @@ test("unavailable row disables download and does not call onDownload", async () 
   const user = userEvent.setup();
   const onDownload = vi.fn();
   render(
-    <FileTable
+    <FileTable {...layout}
       rows={[makeRow({ file_name: "gone.mp4" }, { unavailable: true })]}
       onDownload={onDownload}
       selectedUniqueId={null}
@@ -86,14 +61,14 @@ test("unavailable row disables download and does not call onDownload", async () 
 
 test("file_name null falls back to file_unique_id", () => {
   render(
-    <FileTable rows={[makeRow({ file_name: null, file_unique_id: "uid42" })]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />,
+    <FileTable {...layout} rows={[makeRow({ file_name: null, file_unique_id: "uid42" })]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />,
   );
   expect(screen.getByText("uid42")).toBeInTheDocument();
 });
 
 test("long names render in a truncating cell", () => {
   render(
-    <FileTable
+    <FileTable {...layout}
       rows={[makeRow({ file_name: "long".repeat(120) + ".jpg" })]}
       onDownload={vi.fn()}
       selectedUniqueId={null}
@@ -104,7 +79,7 @@ test("long names render in a truncating cell", () => {
 });
 
 test("last row keeps its bottom hairline (registry TableBody must not strip it)", () => {
-  render(<FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
+  render(<FileTable {...layout} rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={vi.fn()} />);
   const tbody = document.querySelector("tbody")!;
   expect(tbody.className).toContain("[&_tr:last-child]:border-b");
 });
@@ -113,7 +88,7 @@ test("clicking a row selects it (onSelect with the row)", async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
   render(
-    <FileTable rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={onSelect} />,
+    <FileTable {...layout} rows={[makeRow()]} onDownload={vi.fn()} selectedUniqueId={null} onSelect={onSelect} />,
   );
   await user.click(screen.getByText("holiday.jpg"));
   expect(onSelect).toHaveBeenCalledTimes(1);
@@ -122,7 +97,7 @@ test("clicking a row selects it (onSelect with the row)", async () => {
 
 test("the selected row renders the accent highlight", () => {
   render(
-    <FileTable
+    <FileTable {...layout}
       rows={[makeRow()]}
       onDownload={vi.fn()}
       selectedUniqueId="uniq1"
@@ -138,7 +113,7 @@ test("download-button click does not change selection", async () => {
   const onSelect = vi.fn();
   const onDownload = vi.fn();
   render(
-    <FileTable rows={[makeRow()]} onDownload={onDownload} selectedUniqueId={null} onSelect={onSelect} />,
+    <FileTable {...layout} rows={[makeRow()]} onDownload={onDownload} selectedUniqueId={null} onSelect={onSelect} />,
   );
   await user.click(screen.getByTitle("Download"));
   expect(onDownload).toHaveBeenCalledTimes(1);
@@ -150,7 +125,7 @@ test("link rows: Open always; non-YouTube link has no Download", async () => {
   const onOpenLink = vi.fn();
   const onDownload = vi.fn();
   render(
-    <FileTable
+    <FileTable {...layout}
       rows={[
         makeRow({
           media_type: "link",
@@ -181,7 +156,7 @@ test("YouTube link row shows both Open and Download", async () => {
     file_name: "https://youtu.be/dQw4w9WgXcQ",
   });
   render(
-    <FileTable
+    <FileTable {...layout}
       rows={[yt]}
       onDownload={onDownload}
       onOpenLink={onOpenLink}
@@ -198,7 +173,7 @@ test("YouTube link row shows both Open and Download", async () => {
 
 test("link rows show a hyphen as size", () => {
   render(
-    <FileTable
+    <FileTable {...layout}
       rows={[makeRow({ media_type: "link", file_name: "https://example.com", file_size: null })]}
       onDownload={vi.fn()}
       selectedUniqueId={null}
@@ -208,4 +183,67 @@ test("link rows show a hyphen as size", () => {
   const row = screen.getByText("https://example.com").closest("tr")!;
   expect(row).toHaveTextContent("-");
   expect(row).not.toHaveTextContent("0 B");
+});
+
+const base = { selectedUniqueId: null, onSelect: vi.fn(), onDownload: vi.fn() };
+
+test("headers are left-aligned and uppercase", () => {
+  render(<FileTable rows={[makeRow()]} {...layout} {...base} />);
+  const th = screen.getByText("File name").closest("th")!;
+  expect(th.className).toContain("text-left");
+  expect(th.className).toContain("uppercase");
+});
+
+test("username column shows sender_name", () => {
+  render(<FileTable rows={[makeRow({ sender_name: "Ann" })]} {...layout} {...base} />);
+  expect(screen.getByText("Ann")).toBeInTheDocument();
+});
+
+test("clicking a sortable header calls onSort; Actions is not sortable", async () => {
+  const user = userEvent.setup();
+  const onSort = vi.fn();
+  render(<FileTable rows={[makeRow()]} {...layout} {...base} onSort={onSort} />);
+  await user.click(screen.getByRole("button", { name: /^size/i }));
+  expect(onSort).toHaveBeenCalledWith("size");
+  expect(screen.queryByRole("button", { name: /^actions/i })).not.toBeInTheDocument();
+});
+
+test("active sort is shown via aria-sort", () => {
+  render(
+    <FileTable rows={[makeRow()]} {...layout} {...base} sort={{ key: "size", dir: "desc" }} />,
+  );
+  expect(screen.getByText("Size").closest("th")).toHaveAttribute("aria-sort", "descending");
+});
+
+test("dragging a resize handle reports the new clamped width", () => {
+  const onResize = vi.fn();
+  render(
+    <FileTable rows={[makeRow()]} {...layout} {...base} widths={{ size: 80 }} onResize={onResize} />,
+  );
+  const handle = screen.getByRole("separator", { name: "Resize Size" });
+  fireEvent.mouseDown(handle, { clientX: 100 });
+  fireEvent.mouseMove(window, { clientX: 140 });
+  fireEvent.mouseUp(window);
+  expect(onResize).toHaveBeenLastCalledWith("size", 120);
+  expect(screen.queryByRole("separator", { name: "Resize Actions" })).not.toBeInTheDocument();
+});
+
+test("type dot is centered", () => {
+  render(<FileTable rows={[makeRow()]} {...layout} {...base} />);
+  expect(
+    screen.getByText("holiday.jpg").closest("tr")!.querySelector("td")!.className,
+  ).toContain("text-center");
+});
+
+test("action slots: Open and Download each keep their own column", () => {
+  const link = makeRow({ media_type: "link", file_name: "https://example.com", file_unique_id: "l1" });
+  const file = makeRow({ file_unique_id: "f1" });
+  render(<FileTable rows={[link, file]} {...layout} {...base} onOpenLink={vi.fn()} />);
+  const [linkTr, fileTr] = screen.getAllByRole("row").slice(1);
+  const slots = (tr: HTMLElement) =>
+    [...tr.querySelectorAll("[data-slot-name]")].map(
+      (s) => s.getAttribute("data-slot-name") + ":" + (s.children.length > 0),
+    );
+  expect(slots(linkTr)).toEqual(["open:true", "download:false"]); // non-YouTube link: no download
+  expect(slots(fileTr)).toEqual(["open:false", "download:true"]);
 });
