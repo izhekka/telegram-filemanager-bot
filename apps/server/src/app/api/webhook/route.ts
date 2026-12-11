@@ -27,7 +27,7 @@ export async function POST(req: Request): Promise<Response> {
   // Media row (if any) plus every link row, in one upsert under the widened
   // dedup key — sibling link rows of one message must all survive.
   const rows = [extractMediaFile(update), ...extractLinks(update)].filter(
-    (r) => r !== null && allowed.has(r.chat_id),
+    (r): r is NonNullable<typeof r> => r !== null && allowed.has(r.chat_id),
   );
   if (rows.length > 0) {
     const { error } = await getSupabaseAdmin()
