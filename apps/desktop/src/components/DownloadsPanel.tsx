@@ -36,9 +36,11 @@ interface QueueItem {
 
 interface Props {
   namesByUniqueId: Map<string, string> | null;
+  /** Downloads running on the yt-dlp lane: no pause/resume (cancel only). */
+  ytIds?: Set<string>;
 }
 
-export default function DownloadsPanel({ namesByUniqueId }: Props) {
+export default function DownloadsPanel({ namesByUniqueId, ytIds }: Props) {
   const [items, setItems] = useState<Map<string, QueueItem>>(new Map());
   const [floodAt, setFloodAt] = useState<number | null>(null);
   const [floodSeconds, setFloodSeconds] = useState(0);
@@ -184,7 +186,7 @@ export default function DownloadsPanel({ namesByUniqueId }: Props) {
                   </Button>
                 </>
               )}
-              {item.state === "active" &&
+              {item.state === "active" && !ytIds?.has(item.id) &&
                 (item.paused ? (
                   <Button
                     variant="ghost"

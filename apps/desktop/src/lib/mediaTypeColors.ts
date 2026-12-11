@@ -14,6 +14,7 @@ export const MEDIA_TYPE_DOTS: Record<(typeof MEDIA_TYPES)[number], string> = {
   video_note: "bg-dot-video-note",
   animation: "bg-dot-animation",
   sticker: "bg-dot-sticker",
+  link: "bg-dot-link",
 };
 
 /** Dot class for a media type; neutral fallback for unknown values. */

@@ -2,6 +2,7 @@ mod api;
 mod commands;
 mod dl_utils;
 mod downloader;
+mod links;
 mod reveal;
 mod resolver;
 mod session;
@@ -10,6 +11,7 @@ mod source;
 mod state;
 mod thumbs;
 mod types;
+mod ytdlp;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -63,6 +65,7 @@ pub fn run() {
                 engines: tokio::sync::Mutex::new(std::collections::HashMap::new()),
                 thumbs_memo: std::sync::Mutex::new(std::collections::HashMap::new()),
                 connect_guards: std::sync::Mutex::new(std::collections::HashMap::new()),
+                yt_runs: std::sync::Mutex::new(std::collections::HashMap::new()),
             });
             Ok(())
         })
@@ -78,6 +81,7 @@ pub fn run() {
             crate::commands::load_catalog,
             crate::commands::get_thumbnail,
             crate::commands::enqueue_download,
+            crate::commands::enqueue_youtube_download,
             crate::commands::pause_downloads,
             crate::commands::resume_downloads,
             crate::commands::pause_download,
@@ -85,6 +89,7 @@ pub fn run() {
             crate::commands::cancel_download,
             crate::commands::reveal_in_folder,
             crate::commands::open_file,
+            crate::commands::open_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

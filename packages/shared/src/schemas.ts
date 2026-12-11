@@ -9,6 +9,7 @@ export const MEDIA_TYPES = [
   "video_note",
   "animation",
   "sticker",
+  "link",
 ] as const;
 
 export type MediaType = (typeof MEDIA_TYPES)[number];

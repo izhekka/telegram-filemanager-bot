@@ -4,6 +4,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Link2,
   Loader2,
   Mic,
   Music,
@@ -26,6 +27,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   document: FileText,
   audio: Music,
   voice: Mic,
+  link: Link2,
 };
 
 type ViewState =
@@ -63,7 +65,11 @@ export default function PreviewPanel({ serverId, selected }: Props) {
       return;
     }
     setView({ kind: "loading" });
-    getThumbnail(serverId, selected.row)
+    getThumbnail(
+      serverId,
+      selected.row,
+      selected.row.media_type === "link" ? selected.row.file_name : undefined,
+    )
       .then((url) => {
         if (req !== reqRef.current) return;
         setView(url ? { kind: "thumb", url } : { kind: "icon" });

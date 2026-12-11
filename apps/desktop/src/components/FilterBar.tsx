@@ -5,6 +5,8 @@ import MediaTypeFilter from "./MediaTypeFilter";
 interface Props {
   active: string | null;
   onFilter: (type: string | null) => void;
+  /** Which types render as chips; undefined = all (settings). */
+  visibleTypes?: string[];
   onToggleSidebar: () => void;
   onToggleDownloads?: () => void;
 }
@@ -17,6 +19,7 @@ interface Props {
 export default function FilterBar({
   active,
   onFilter,
+  visibleTypes,
   onToggleSidebar,
   onToggleDownloads,
 }: Props) {
@@ -31,7 +34,7 @@ export default function FilterBar({
       >
         <PanelLeft className="size-3.5" />
       </Button>
-      <MediaTypeFilter active={active} onFilter={onFilter} />
+      <MediaTypeFilter active={active} onFilter={onFilter} visibleTypes={visibleTypes} />
       {onToggleDownloads && (
         <Button
           variant="outline"

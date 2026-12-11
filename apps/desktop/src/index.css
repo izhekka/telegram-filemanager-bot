@@ -57,6 +57,7 @@
     --color-dot-video-note: var(--dot-video-note);
     --color-dot-animation: var(--dot-animation);
     --color-dot-sticker: var(--dot-sticker);
+    --color-dot-link: var(--dot-link);
     --color-dot-other: var(--dot-other);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
@@ -115,6 +116,7 @@
     --dot-video-note: oklch(0.75 0.183 55.934);     /* == orange-400 */
     --dot-animation: oklch(0.718 0.202 349.761);    /* == pink-400 */
     --dot-sticker: oklch(0.852 0.199 91.936);       /* == yellow-400 */
+    --dot-link: oklch(0.779 0.128 181.9);           /* == teal-400 */
     --dot-other: oklch(0.708 0 0);                  /* == neutral-400 */
 }
 

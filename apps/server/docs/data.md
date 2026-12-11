@@ -19,8 +19,8 @@ never stored here (the desktop downloads them straight from Telegram).
 | `chat_id` | bigint | no | Bot-API chat id (negative for groups) |
 | `message_id` | bigint | no | Bot-API message id |
 | `message_thread_id` | bigint | yes | forum topic id (per group); null for non-forum chats |
-| `media_type` | text | no | check-constrained to the 8 shared types |
-| `file_unique_id` | text | no | Telegram's stable file identity |
+| `media_type` | text | no | check-constrained to the 9 shared types (8 media + `link`) |
+| `file_unique_id` | text | no | Telegram's stable file identity; link rows: `lnk-` + sha256(url) |
 | `file_name` | text | yes | extracted, or derived (e.g. `photo_<uid>.jpg`) |
 | `mime_type` | text | yes | extracted, or derived |
 | `file_size` | bigint | yes | bytes; photos = largest size entry |
@@ -32,13 +32,19 @@ never stored here (the desktop downloads them straight from Telegram).
 | `created_at` | timestamptz | no | default `now()` |
 | `updated_at` | timestamptz | no | default `now()`; trigger-bumped on update |
 
-**Dedup key: `unique (chat_id, message_id)`.** Every webhook insert is an
-upsert with `onConflict: "chat_id,message_id"` — Telegram re-deliveries and
-caption edits update the existing row instead of duplicating or failing.
+**Dedup key: `unique (chat_id, message_id, file_unique_id)`** (widened in
+0003). Every webhook insert is an upsert with
+`onConflict: "chat_id,message_id,file_unique_id"` — Telegram re-deliveries
+and caption edits update the existing row instead of duplicating or failing.
+Media rows were already unique on the narrower `(chat_id, message_id)` pair;
+the widened key lets sibling link rows of one message coexist (link rows:
+`media_type = 'link'`, `file_name` = the URL, `file_unique_id` =
+`lnk-<sha256(url)>`, media/size fields null). A message edited to remove a
+link leaves its link row in place (forward-only archive).
 
 **Check constraint** `media_files_media_type_check` pins `media_type` to the
-same 8 values as `MEDIA_TYPES` in `packages/shared`: `photo`, `document`,
-`video`, `audio`, `voice`, `video_note`, `animation`, `sticker`.
+same 9 values as `MEDIA_TYPES` in `packages/shared`: `photo`, `document`,
+`video`, `audio`, `voice`, `video_note`, `animation`, `sticker`, `link`.
 
 **Row-level security: enabled, zero policies** — deny-by-default. Nothing can
 read or write the table except the secret-key client, which bypasses RLS (but
@@ -99,7 +105,8 @@ id 1) never gets a fabricated name.
 Sources (idempotent: `create table if not exists`, `create index if not
 exists`, `create or replace function`): `0001_media_files.sql`,
 `0002_chats_and_topics.sql` (additive: `message_thread_id` column + `chats`
-table; reuses 0001's `set_updated_at()`).
+table; reuses 0001's `set_updated_at()`), `0003_links.sql` (additive:
+widened dedup key + `link` check value).
 
 **Applying by SQL-editor paste is NOT plain-idempotent:** `create trigger`
 errors on a second run and aborts the rest of the script. Paste the matching
@@ -107,12 +114,17 @@ drop line(s) first, then the migration:
 
 - 0001: `drop trigger if exists media_files_set_updated_at on public.media_files;`
 - 0002: `drop trigger if exists chats_set_updated_at on public.chats;`
+- 0003: drop-first lines are inside the migration itself (the `alter table
+  ... drop constraint` statements); a second paste fails on the missing
+  constraint — paste once.
 
 Verify after: `media_files` + the 5 indexes + the `message_thread_id`
 column; `chats` + `chats_parent_idx`; RLS enabled with zero policies on
 both tables. Full apply/deploy steps:
-[`../../../docs/runbook.md`](../../../docs/runbook.md) — **0002 must be
-applied before the next server deploy** (ordering is a hard step there).
+[`../../../docs/runbook.md`](../../../docs/runbook.md) — **0002 and 0003
+must be applied before the next server deploy** (ordering is a hard step
+there; the webhook's conflict target after 0003 lands is
+`chat_id,message_id,file_unique_id`, so 0003 must precede any deploy of it).
 
 ## Supabase dashboard settings (decided)
 

@@ -14,6 +14,8 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }));
 vi.mock("./lib/tauri", () => ({
   loadCatalog: vi.fn(),
   enqueueDownload: vi.fn(),
+  enqueueYouTubeDownload: vi.fn(),
+  openUrl: vi.fn(),
   openFolderDialog: vi.fn(),
   listServers: vi.fn(),
   addServer: vi.fn(),
@@ -275,4 +277,150 @@ test("switching to another server never fetches the old row's thumbnail there", 
     "srv-2",
     expect.objectContaining({ file_unique_id: "uniq-cat.jpg" }),
   );
+});
+
+test("download on a YouTube link row uses the yt lane, not the MTProto queue", async () => {
+  const user = userEvent.setup();
+  const linkRow: CatalogRow = {
+    row: {
+      id: "00000000-0000-0000-0000-0000000000aa",
+      chat_id: -100111,
+      message_id: 900,
+      media_type: "link",
+      file_unique_id: "lnk-yt-1",
+      file_name: "https://youtu.be/dQw4w9WgXcQ",
+      mime_type: null,
+      file_size: null,
+      media_group_id: null,
+      sender_user_id: null,
+      sender_name: null,
+      caption: null,
+      message_date: "2026-12-01T00:00:00Z",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    },
+    downloaded: false,
+    unavailable: false,
+  };
+  mocked.loadCatalog.mockResolvedValue([linkRow]);
+  mocked.openFolderDialog.mockResolvedValue("/Users/demo/Downloads");
+  mocked.enqueueYouTubeDownload.mockResolvedValue("yt-run-1");
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({ selectedServerId: "srv-1", selectedChatId: -100111, expandedServerIds: [] }),
+  );
+  render(<App />);
+  await screen.findByText("https://youtu.be/dQw4w9WgXcQ");
+  await user.click(screen.getByTitle("Download"));
+  await vi.waitFor(() => {
+    expect(mocked.enqueueYouTubeDownload).toHaveBeenCalledWith(
+      "https://youtu.be/dQw4w9WgXcQ",
+      "/Users/demo/Downloads",
+    );
+  });
+  expect(mocked.enqueueDownload).not.toHaveBeenCalled();
+});
+
+test("deselected types reach load_catalog as the types param; all-visible sends none", async () => {
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({
+      selectedServerId: "srv-1",
+      selectedChatId: -100111,
+      expandedServerIds: [],
+      visibleTypes: ["photo", "video", "link"],
+    }),
+  );
+  render(<App />);
+  await screen.findByText("No files in the catalog yet.");
+  await vi.waitFor(() => {
+    const calls = callsFor("srv-1");
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[calls.length - 1]![1]).toMatchObject({ types: "photo,video,link" });
+  });
+
+  // All visible → no types param.
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({ selectedServerId: "srv-1", selectedChatId: -100111, expandedServerIds: [] }),
+  );
+  mocked.loadCatalog.mockClear();
+  render(<App />);
+  await screen.findByText("No files in the catalog yet.");
+  await vi.waitFor(() => {
+    const calls = callsFor("srv-1");
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[calls.length - 1]![1].types).toBeUndefined();
+  });
+});
+
+test("hiding the active filter's type resets the chip to All", async () => {
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({
+      selectedServerId: "srv-1",
+      selectedChatId: -100111,
+      expandedServerIds: [],
+      visibleTypes: ["photo", "video", "sticker"],
+    }),
+  );
+  const first = render(<App />);
+  await screen.findByText("No files in the catalog yet.");
+  // Sticker chip is visible; make it active.
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Sticker" }));
+  await vi.waitFor(() => {
+    expect(mocked.loadCatalog.mock.calls[mocked.loadCatalog.mock.calls.length - 1]![1].media_type).toBe("sticker");
+  });
+  // Settings-equivalent change: sticker vanishes from visibleTypes.
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({
+      selectedServerId: "srv-1",
+      selectedChatId: -100111,
+      expandedServerIds: [],
+      visibleTypes: ["photo", "video"],
+    }),
+  );
+  // A fresh mount simulates the persisted state change landing.
+  first.unmount();
+  mocked.loadCatalog.mockClear();
+  render(<App />);
+  await vi.waitFor(() => {
+    expect(mocked.loadCatalog.mock.calls[mocked.loadCatalog.mock.calls.length - 1]![1].media_type).toBeUndefined();
+    expect(mocked.loadCatalog.mock.calls[mocked.loadCatalog.mock.calls.length - 1]![1].types).toBe("photo,video");
+  });
+  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "Sticker" })).not.toBeInTheDocument();
+});
+
+test("gutter settings button swaps to the settings screen; back returns to catalog", async () => {
+  const user = userEvent.setup();
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({ selectedServerId: "srv-1", selectedChatId: -100111, expandedServerIds: [] }),
+  );
+  mocked.loadCatalog.mockResolvedValue([]);
+  render(<App />);
+  await screen.findByText("No files in the catalog yet.");
+  await user.click(screen.getByTitle("Settings"));
+  expect(screen.getByText("Content types")).toBeInTheDocument();
+  await user.click(screen.getByTitle("Back"));
+  await screen.findByText("No files in the catalog yet.");
+});
+
+test("all types hidden shows an empty catalog without fetching", async () => {
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({
+      selectedServerId: "srv-1",
+      selectedChatId: -100111,
+      expandedServerIds: [],
+      visibleTypes: [],
+    }),
+  );
+  render(<App />);
+  await screen.findByText("No files in the catalog yet.");
+  // The empty types list must never reach the server (it would 400).
+  expect(mocked.loadCatalog).not.toHaveBeenCalled();
 });

@@ -52,6 +52,7 @@ describe("getThumbnail in-flight dedupe", () => {
       chat_id: 1,
       message_id: 2,
       file_unique_id: "u3",
+      url: null,
     });
   });
 });

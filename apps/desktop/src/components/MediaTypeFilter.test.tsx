@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   video_note: "Video Note",
   animation: "Animation",
   sticker: "Sticker",
+  link: "Link",
 };
 
 test("renders All first, then a button for every MEDIA_TYPES value", () => {
@@ -60,4 +61,14 @@ test("clicking All emits null", async () => {
   render(<MediaTypeFilter active="video" onFilter={onFilter} />);
   await user.click(screen.getByRole("button", { name: "All" }));
   expect(onFilter).toHaveBeenCalledWith(null);
+});
+
+test("visibleTypes renders only All plus the visible type chips", () => {
+  render(
+    <MediaTypeFilter active={null} onFilter={vi.fn()} visibleTypes={["photo", "link"]} />,
+  );
+  expect(screen.getByRole("button", { name: "Photo" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Link" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Sticker" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Video" })).not.toBeInTheDocument();
 });

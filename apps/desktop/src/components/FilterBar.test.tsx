@@ -14,6 +14,7 @@ const LABELS: Record<string, string> = {
   video_note: "Video Note",
   animation: "Animation",
   sticker: "Sticker",
+  link: "Link",
 };
 
 test("renders both pane toggles and the type toggles", async () => {

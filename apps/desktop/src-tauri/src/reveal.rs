@@ -23,6 +23,16 @@ pub fn open(path: &str) -> Result<(), String> {
         .map_err(|e| format!("open {path}: {e}"))
 }
 
+/// Open a URL in the system browser. Trust boundary: only http/https may
+/// reach the OS opener (link rows come from the server's catalog).
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("unsupported url scheme: only http and https are allowed".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|e| format!("open {url}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
@@ -63,5 +73,22 @@ mod tests {
         let missing = tmp.path().join("clip.mp4");
         let err = open(&missing.to_string_lossy()).unwrap_err();
         assert!(err.contains("clip.mp4"));
+    }
+
+    #[test]
+    fn open_url_rejects_non_http_schemes() {
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "ftp://x", "not a url"] {
+            let err = open_url(url).unwrap_err();
+            assert!(
+                err.contains("unsupported url scheme"),
+                "{url}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "delegates to the OS opener: opens a real browser window; run by hand"]
+    fn open_url_http_reaches_the_browser() {
+        assert!(open_url("https://example.com").is_ok());
     }
 }

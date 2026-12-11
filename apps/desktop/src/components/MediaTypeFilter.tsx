@@ -13,11 +13,14 @@ const LABELS: Record<string, string> = {
   video_note: "Video Note",
   animation: "Animation",
   sticker: "Sticker",
+  link: "Link",
 };
 
 interface Props {
   active: string | null;
   onFilter: (type: string | null) => void;
+  /** Which types render as chips; undefined = all. */
+  visibleTypes?: string[];
 }
 
 /**
@@ -26,7 +29,8 @@ interface Props {
  * fills with muted, as the previous toggle pills did. Clicking the active
  * segment clears the filter (same contract as the old single ToggleGroup).
  */
-export default function MediaTypeFilter({ active, onFilter }: Props) {
+export default function MediaTypeFilter({ active, onFilter, visibleTypes }: Props) {
+  const visible = visibleTypes ?? MEDIA_TYPES;
   return (
     <ButtonGroup>
       <Button
@@ -38,7 +42,7 @@ export default function MediaTypeFilter({ active, onFilter }: Props) {
       >
         <span className="text-muted-foreground">All</span>
       </Button>
-      {MEDIA_TYPES.map((type) => (
+      {visible.map((type) => (
         <Button
           key={type}
           variant="outline"

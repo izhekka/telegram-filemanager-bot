@@ -38,6 +38,18 @@ export async function GET(req: Request): Promise<Response> {
     mediaType = mediaTypeRaw;
   }
 
+  // Optional visibility filter from the desktop's settings (spec
+  // 2026-12-11-links-and-settings): comma-separated MEDIA_TYPES values.
+  const typesRaw = params.get("types");
+  let types: string[] | undefined;
+  if (typesRaw !== null) {
+    types = [...new Set(typesRaw.split(",").map((t) => t.trim()).filter(Boolean))];
+    const valid = types.every((t) => (MEDIA_TYPES as readonly string[]).includes(t));
+    if (!valid || types.length === 0) {
+      return badRequest(`types must be a comma-separated list of: ${MEDIA_TYPES.join(", ")}`);
+    }
+  }
+
   const chatIdRaw = params.get("chat_id");
   let chatId: number | undefined;
   if (chatIdRaw !== null) {
@@ -60,6 +72,7 @@ export async function GET(req: Request): Promise<Response> {
   let query = getSupabaseAdmin().from("media_files").select("*", { count: "exact" });
   if (search) query = query.or(`file_name.ilike.%${search}%,caption.ilike.%${search}%`);
   if (mediaType) query = query.eq("media_type", mediaType);
+  if (types) query = query.in("media_type", types);
   if (chatId !== undefined) query = query.eq("chat_id", chatId);
   query = query
     .order("message_date", { ascending: false })

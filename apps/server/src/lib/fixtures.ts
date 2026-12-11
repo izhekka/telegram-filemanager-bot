@@ -210,3 +210,52 @@ export const titledGroupMediaUpdate = {
     },
   },
 };
+
+// Link fixtures (spec 2026-12-11-links-and-settings): URL entities in text
+// and caption. Entity offsets/lengths are UTF-16 code units, exactly what
+// the Bot API sends.
+export const linkOnlyUpdate = {
+  update_id: 1010,
+  message: {
+    message_id: 300,
+    from: SENDER,
+    chat: CHAT,
+    date: DATE,
+    text: "watch this https://youtu.be/dQw4w9WgXcQ and read https://example.com/docs",
+    entities: [
+      { type: "url", offset: 11, length: 28 },
+      { type: "text_link", offset: 69, length: 4, url: "https://example.com/docs" },
+    ],
+  },
+};
+
+export const emojiLinkUpdate = {
+  update_id: 1012,
+  message: {
+    message_id: 302,
+    from: SENDER,
+    chat: CHAT,
+    date: DATE,
+    text: "🎬 https://example.com/a",
+    entities: [{ type: "url", offset: 3, length: 21 }],
+  },
+};
+
+export const captionLinkUpdate = {
+  update_id: 1011,
+  message: {
+    message_id: 301,
+    from: SENDER,
+    chat: CHAT,
+    date: DATE,
+    caption: "mirror: https://youtu.be/abc123",
+    caption_entities: [{ type: "url", offset: 8, length: 23 }],
+    video: {
+      file_id: "v-link",
+      file_unique_id: "AQADlinkVid",
+      file_name: "clip.mp4",
+      mime_type: "video/mp4",
+      file_size: 1000,
+    },
+  },
+};

@@ -18,6 +18,8 @@ export interface ChatRow {
 export interface ListParams {
   q?: string;
   media_type?: string;
+  /** Comma-separated visibility filter (settings); server maps to `.in`. */
+  types?: string;
   chat_id?: number;
   limit?: number;
   offset?: number;
@@ -77,6 +79,11 @@ export const cancelDownload = (id: string): Promise<void> => invoke("cancel_down
 
 export const revealInFolder = (path: string): Promise<void> => invoke("reveal_in_folder", { path });
 export const openFile = (path: string): Promise<void> => invoke("open_file", { path });
+export const openUrl = (url: string): Promise<void> => invoke("open_url", { url });
+export const enqueueYouTubeDownload = (
+  url: string,
+  dir: string,
+): Promise<string> => invoke("enqueue_youtube_download", { url, dir });
 
 /** The row fields the thumbnail fetch needs (see the `get_thumbnail` command). */
 export type ThumbTarget = Pick<
@@ -90,7 +97,11 @@ export type ThumbTarget = Pick<
 // from its disk cache / markers / memo, so nothing re-downloads anyway.
 const thumbsInflight = new Map<string, Promise<string | null>>();
 
-export function getThumbnail(serverId: string, t: ThumbTarget): Promise<string | null> {
+export function getThumbnail(
+  serverId: string,
+  t: ThumbTarget,
+  url?: string | null,
+): Promise<string | null> {
   const pending = thumbsInflight.get(t.file_unique_id);
   if (pending) return pending;
   const p = invoke<string | null>("get_thumbnail", {
@@ -98,6 +109,7 @@ export function getThumbnail(serverId: string, t: ThumbTarget): Promise<string |
     chat_id: t.chat_id,
     message_id: t.message_id,
     file_unique_id: t.file_unique_id,
+    url: url ?? null,
   }).finally(() => thumbsInflight.delete(t.file_unique_id));
   thumbsInflight.set(t.file_unique_id, p);
   return p;

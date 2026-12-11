@@ -137,3 +137,14 @@ test("name falls back to file_unique_id when not in the catalog", async () => {
   emit("download://progress", { id: "z9", file_unique_id: "z9", bytes: 1, total: 10 });
   expect(screen.getByText("z9")).toBeInTheDocument();
 });
+
+test("yt lane items hide pause/resume, keep cancel", async () => {
+  render(<DownloadsPanel namesByUniqueId={new Map()} ytIds={new Set(["yt-1"])} />);
+  await flushSubs();
+  emit("download://progress", { id: "yt-1", file_unique_id: "u", bytes: 512, total: 2048 });
+  expect(screen.queryByTitle("Pause")).not.toBeInTheDocument();
+  expect(screen.getByTitle("Cancel")).toBeInTheDocument();
+  // A regular (queue) item still shows Pause.
+  emit("download://progress", { id: "mt-1", file_unique_id: "fu-1", bytes: 512, total: 2048 });
+  expect(screen.getByTitle("Pause")).toBeInTheDocument();
+});

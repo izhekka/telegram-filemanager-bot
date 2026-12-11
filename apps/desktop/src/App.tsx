@@ -11,19 +11,24 @@ import PaneResizer from "./components/PaneResizer";
 import PreviewPanel from "./components/PreviewPanel";
 import SearchBar from "./components/SearchBar";
 import ServerFormScreen from "./components/ServerFormScreen";
+import SettingsScreen from "./components/SettingsScreen";
 import SortMenu from "./components/SortMenu";
+import { MEDIA_TYPES } from "@tgarchive/shared";
 import { sortRows, type CatalogRow, type SortMode } from "./catalog";
 import {
   deleteServer,
   enqueueDownload,
+  enqueueYouTubeDownload,
   fetchChats,
   listServers,
   loadCatalog,
   openFolderDialog,
+  openUrl,
   probeServers,
   type ChatRow,
   type ServerInfo,
 } from "./lib/tauri";
+import { youtubeId } from "./lib/youtube";
 import { loadUiState, saveUiState } from "./lib/uiState";
 
 function Main() {
@@ -36,12 +41,15 @@ function Main() {
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [formMode, setFormMode] = useState<null | "add" | "edit">(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // --- catalog state ---
   const [rows, setRows] = useState<CatalogRow[]>([]);
   const [selectedRow, setSelectedRow] = useState<CatalogRow | null>(null);
   const [q, setQ] = useState("");
   const [mediaType, setMediaType] = useState<string | null>(null);
+  // File types visible in the filter panel; undefined = all (settings).
+  const [visibleTypes, setVisibleTypes] = useState<string[] | undefined>(undefined);
   const [chosenDir, setChosenDir] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -54,6 +62,8 @@ function Main() {
     Math.min(hi, Math.max(lo, v));
   const [sortMode, setSortMode] = useState<SortMode>("default");
   const sortedRows = useMemo(() => sortRows(rows, sortMode), [rows, sortMode]);
+  // Ids of downloads running on the yt-dlp lane (no pause/resume there).
+  const [ytIds, setYtIds] = useState<Set<string>>(new Set());
   const chosenDirRef = useRef(chosenDir);
   chosenDirRef.current = chosenDir;
   const selectionRef = useRef({ serverId: selectedServerId, chatId: selectedChatId });
@@ -82,6 +92,7 @@ function Main() {
         setSelectedChatId(restored.selectedChatId);
         setExpandedIds(restored.expandedServerIds);
         setSidebarWidth(restored.sidebarWidth);
+        setVisibleTypes(restored.visibleTypes);
         setHydrated(true);
       })
       .catch(() => {
@@ -108,8 +119,9 @@ function Main() {
       selectedChatId,
       expandedServerIds: expandedIds,
       sidebarWidth,
+      visibleTypes,
     });
-  }, [hydrated, selectedServerId, selectedChatId, expandedIds, sidebarWidth]);
+  }, [hydrated, selectedServerId, selectedChatId, expandedIds, sidebarWidth, visibleTypes]);
 
   // Fetch groups when a server is newly expanded (refetch on every expand).
   const prevExpandedRef = useRef<string[]>([]);
@@ -127,7 +139,13 @@ function Main() {
   }, [expandedIds]);
 
   const refresh = useCallback(
-    async (sid: string | null, chatId: number | null, q: string, mediaType: string | null) => {
+    async (
+      sid: string | null,
+      chatId: number | null,
+      q: string,
+      mediaType: string | null,
+      visibleTypes: string[] | undefined,
+    ) => {
       // Response-ordering guard: only the LATEST request may touch the panel.
       // Overlapping loads (fast server/chat switches, the 60 s interval racing
       // a selection change) would otherwise let a slow response populate the
@@ -137,12 +155,25 @@ function Main() {
         setRows([]);
         return;
       }
+      // Everything hidden in settings: an empty catalog, not a 400 from an
+      // empty `types` list.
+      if (mediaType === null && visibleTypes !== undefined && visibleTypes.length === 0) {
+        setRows([]);
+        setSelectedRow(null);
+        setCatalogError(null);
+        return;
+      }
       setLoading(true);
       const superseded = () => reqId !== latestReqRef.current;
       try {
+        const types =
+          mediaType === null && visibleTypes !== undefined && visibleTypes.length < MEDIA_TYPES.length
+            ? visibleTypes.join(",")
+            : undefined;
         const loaded = await loadCatalog(sid, {
           q: q || undefined,
           media_type: mediaType ?? undefined,
+          types,
           chat_id: chatId ?? undefined,
         });
         if (superseded()) return;
@@ -172,16 +203,23 @@ function Main() {
 
   // On selection/q/mediaType change, on window focus, and on a 60s interval
   // while visible (spec §Goals).
+  // A type hidden in settings must never keep filtering invisibly.
+  useEffect(() => {
+    if (mediaType !== null && visibleTypes !== undefined && !visibleTypes.includes(mediaType)) {
+      setMediaType(null);
+    }
+  }, [visibleTypes, mediaType]);
+
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
-    void refreshRef.current(selectedServerId, selectedChatId, q, mediaType);
-  }, [selectedServerId, selectedChatId, q, mediaType, refresh]);
+    void refreshRef.current(selectedServerId, selectedChatId, q, mediaType, visibleTypes);
+  }, [selectedServerId, selectedChatId, q, mediaType, visibleTypes, refresh]);
 
   useEffect(() => {
     const onFocus = () => {
       const { serverId, chatId } = selectionRef.current;
-      void refreshRef.current(serverId, chatId, q, mediaType);
+      void refreshRef.current(serverId, chatId, q, mediaType, visibleTypes);
     };
     window.addEventListener("focus", onFocus);
     const id = window.setInterval(() => {
@@ -191,7 +229,7 @@ function Main() {
       window.removeEventListener("focus", onFocus);
       window.clearInterval(id);
     };
-  }, [q, mediaType]);
+  }, [q, mediaType, visibleTypes]);
 
   // --- left panel callbacks ---
 
@@ -277,8 +315,19 @@ function Main() {
       setChosenDir(dir);
     }
     for (const row of chosen) {
-      await enqueueDownload(sid, row, dir);
+      // YouTube link rows go through the yt-dlp lane (no MTProto involved);
+      // the url doubles as the file_unique_id so the panel can name the item.
+      if (row.media_type === "link" && youtubeId(row.file_name ?? "") !== null) {
+        const id = await enqueueYouTubeDownload(row.file_name ?? "", dir);
+        setYtIds((prev) => new Set(prev).add(id));
+      } else {
+        await enqueueDownload(sid, row, dir);
+      }
     }
+  }, []);
+
+  const onOpenLink = useCallback((row: CatalogRow["row"]) => {
+    if (row.file_name !== null) void openUrl(row.file_name);
   }, []);
 
   const namesByUniqueId = new Map(
@@ -286,6 +335,21 @@ function Main() {
       .filter((r) => r.row.file_name !== null)
       .map((r) => [r.row.file_unique_id, r.row.file_name as string]),
   );
+
+  if (settingsOpen) {
+    return (
+      <SettingsScreen
+        visibleTypes={visibleTypes}
+        onToggleType={(type) =>
+          setVisibleTypes((cur) => {
+            const base = cur ?? [...MEDIA_TYPES];
+            return base.includes(type) ? base.filter((t) => t !== type) : [...base, type];
+          })
+        }
+        onClose={() => setSettingsOpen(false)}
+      />
+    );
+  }
 
   if (formMode !== null) {
     const editing =
@@ -328,6 +392,7 @@ function Main() {
         onEditServer={onEditServer}
         onDeleteServer={onDeleteServer}
         onOpenAddServer={onOpenAddServer}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
       {sidebarOpen && (
         <PaneResizer
@@ -342,6 +407,7 @@ function Main() {
           <FilterBar
             active={mediaType}
             onFilter={setMediaType}
+            visibleTypes={visibleTypes}
             onToggleSidebar={() => setSidebarOpen((o) => !o)}
             onToggleDownloads={() => setDownloadsOpen((o) => !o)}
           />
@@ -370,6 +436,7 @@ function Main() {
               <FileTable
                 rows={sortedRows}
                 onDownload={(r) => void onDownload(r)}
+                onOpenLink={onOpenLink}
                 selectedUniqueId={selectedRow?.row.file_unique_id ?? null}
                 onSelect={setSelectedRow}
               />
@@ -390,7 +457,7 @@ function Main() {
         width={downloadsWidth}
         sliding={resizing === "right"}
         preview={<PreviewPanel serverId={selectedServerId} selected={selectedRow} />}
-        downloads={<DownloadsPanel namesByUniqueId={namesByUniqueId} />}
+        downloads={<DownloadsPanel namesByUniqueId={namesByUniqueId} ytIds={ytIds} />}
       />
     </div>
   );

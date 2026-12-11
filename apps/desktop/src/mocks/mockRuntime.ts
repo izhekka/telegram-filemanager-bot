@@ -12,6 +12,9 @@ import type { CatalogRow } from "../catalog";
  * the `{ event, id, payload }` envelope.
  */
 
+const THUMB_DATA_URL =
+  "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+
 interface MockRowSpec {
   media_type: CatalogRow["row"]["media_type"];
   file_name: string | null;
@@ -34,6 +37,8 @@ const SPECS: MockRowSpec[] = [
   { media_type: "document", file_name: "lease-agreement.docx", mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", file_size: 38_400, message_date: "2025-10-03T13:47:55Z" },
   { media_type: "video", file_name: "birthday-clip.mov", mime_type: "video/quicktime", file_size: 512_000_000, message_date: "2025-08-30T19:21:18Z" },
   { media_type: "photo", file_name: "screenshot-bug.png", mime_type: "image/png", file_size: 918_774, message_date: "2025-06-11T07:55:02Z", caption: "the login page again" },
+  { media_type: "link", file_name: "https://youtu.be/dQw4w9WgXcQ", mime_type: "text/uri-list", file_size: 0, message_date: "2026-12-01T12:00:00Z", caption: "demo video" },
+  { media_type: "link", file_name: "https://example.com/archives", mime_type: "text/uri-list", file_size: 0, message_date: "2026-11-20T08:30:00Z" },
 ];
 
 const MOCK_CATALOG: CatalogRow[] = SPECS.map((s, i) => ({
@@ -89,12 +94,15 @@ const CHATS: Record<
 function filterCatalog(params: {
   q?: string;
   media_type?: string;
+  types?: string;
   chat_id?: number;
 }): CatalogRow[] {
   const q = params.q?.toLowerCase();
+  const typesSet = params.types ? new Set(params.types.split(",")) : null;
   return MOCK_CATALOG.filter((r) => {
     if (params.chat_id !== undefined && r.row.chat_id !== params.chat_id) return false;
     if (params.media_type && r.row.media_type !== params.media_type) return false;
+    if (typesSet && !typesSet.has(r.row.media_type)) return false;
     if (q) {
       const hay = `${r.row.file_name ?? ""} ${r.row.file_unique_id}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -233,7 +241,8 @@ export function installMockRuntime(): void {
           return Promise.resolve({ configured: true });
         case "get_thumbnail": {
           // Mirror the real command's answer shape: thumbable media types
-          // yield a tiny JPEG data URL; audio/voice yield null (negative).
+          // yield a tiny JPEG data URL; audio/voice yield null (negative);
+          // link rows yield the thumb only for YouTube urls.
           const uid = args?.file_unique_id as string;
           const row = MOCK_CATALOG.find((r) => r.row.file_unique_id === uid);
           const thumbable = [
@@ -244,16 +253,28 @@ export function installMockRuntime(): void {
             "sticker",
             "document",
           ];
+          if (row?.row.media_type === "link") {
+            const youtube = /youtu\.?be/.test(row.row.file_name ?? "");
+            return Promise.resolve(youtube ? THUMB_DATA_URL : null);
+          }
           if (row && thumbable.includes(row.row.media_type)) {
-            return Promise.resolve(
-              "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
-            );
+            return Promise.resolve(THUMB_DATA_URL);
           }
           return Promise.resolve(null);
         }
         case "enqueue_download": {
           const queueId = `mock-${nextQueueId++}`;
           startFakeDownload(queueId, args.row as CatalogRow["row"]);
+          return Promise.resolve(queueId);
+        }
+        case "enqueue_youtube_download": {
+          const queueId = `mock-yt-${nextQueueId++}`;
+          const fakeRow: CatalogRow["row"] = {
+            ...MOCK_CATALOG[0].row,
+            file_unique_id: String(args?.url ?? "https://youtu.be/mock"),
+            file_size: 10_000_000,
+          };
+          startFakeDownload(queueId, fakeRow);
           return Promise.resolve(queueId);
         }
         case "cancel_download": {
@@ -266,6 +287,7 @@ export function installMockRuntime(): void {
         case "resume_download":
         case "reveal_in_folder":
         case "open_file":
+        case "open_url":
           return Promise.resolve();
         default:
           return Promise.reject(new Error(`mock runtime: unhandled command ${cmd}`));

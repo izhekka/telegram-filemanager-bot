@@ -95,6 +95,23 @@ second.
 Verify: `media_files.message_thread_id` column exists; `chats` table +
 `chats_parent_idx` exist; RLS on `chats` enabled with **zero** policies.
 
+### 0003 — links (widened dedup key + `link` type)
+
+Same SQL Editor paste: the full contents of
+`apps/server/supabase/migrations/0003_links.sql` (the drop-constraint lines
+are inside the migration itself; a second paste fails on the already-dropped
+constraint — paste once).
+
+**Apply BEFORE the next server deploy — this order is hard.** New server code
+on the unmigrated DB makes EVERY `media_files` upsert fail (the old unique
+key is gone: link rows would collide, and the webhook's conflict target is
+the widened key) — errors are logged, the webhook still returns 200, so all
+ingestion (media and links) silently stops. Migration first, deploy second.
+
+Verify: `media_files` unique constraint `(chat_id, message_id,
+file_unique_id)` exists (Database → Tables → media_files → indexes); the
+`media_files_media_type_check` constraint lists `link` among its values.
+
 ## 2. Deploy to Vercel
 
 Import the repo; set **Root Directory = `apps/server`**; add the eight env

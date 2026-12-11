@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ChatRowInsert, MediaFileInsert } from "@tgarchive/shared";
 
 export type ChatStructureWrite = {
@@ -21,6 +22,12 @@ type TgFile = {
   is_video?: boolean;
 };
 type TgPhotoSize = TgFile & { width: number; height: number };
+type TgEntity = {
+  type?: string;
+  offset?: number;
+  length?: number;
+  url?: string;
+};
 type TgMessage = {
   message_id: number;
   from?: TgUser;
@@ -29,7 +36,10 @@ type TgMessage = {
   message_thread_id?: number;
   forum_topic_created?: { name?: string };
   forum_topic_edited?: { name?: string; icon_custom_emoji_id?: string };
+  text?: string;
+  entities?: TgEntity[];
   caption?: string;
+  caption_entities?: TgEntity[];
   media_group_id?: string;
   photo?: TgPhotoSize[];
   document?: TgFile;
@@ -93,6 +103,51 @@ export function extractMediaFile(update: unknown): MediaFileInsert | null {
     caption: msg.caption ?? null,
     message_date: new Date(msg.date * 1000).toISOString(),
   };
+}
+
+/**
+ * One `link` row per unique URL found in the message's text/caption entities
+ * (spec 2026-12-11-links-and-settings): `url` entities slice the source
+ * text, `text_link` entities use their target. Entity offsets are UTF-16
+ * code units — JS `slice` is natively correct. Media extraction is
+ * untouched; both row kinds share the media_files table.
+ */
+export function extractLinks(update: unknown): MediaFileInsert[] {
+  const msg = messageOf(update);
+  if (!msg) return [];
+
+  const urls: string[] = [];
+  const sources: [string | undefined, TgEntity[] | undefined][] = [
+    [msg.text, msg.entities],
+    [msg.caption, msg.caption_entities],
+  ];
+  for (const [text, entities] of sources) {
+    for (const e of entities ?? []) {
+      let url: string | null = null;
+      if (e.type === "url" && text !== undefined) {
+        url = text.slice(e.offset, (e.offset ?? 0) + (e.length ?? 0)) || null;
+      } else if (e.type === "text_link" && e.url) {
+        url = e.url;
+      }
+      if (url && !urls.includes(url)) urls.push(url);
+    }
+  }
+
+  return urls.map((url) => ({
+    chat_id: msg.chat.id,
+    message_id: msg.message_id,
+    message_thread_id: msg.message_thread_id ?? null,
+    media_type: "link" as const,
+    file_unique_id: `lnk-${createHash("sha256").update(url).digest("hex")}`,
+    file_name: url,
+    mime_type: null,
+    file_size: null,
+    media_group_id: null,
+    sender_user_id: msg.from?.id ?? null,
+    sender_name: senderName(msg.from),
+    caption: msg.caption ?? null,
+    message_date: new Date(msg.date * 1000).toISOString(),
+  }));
 }
 
 /**

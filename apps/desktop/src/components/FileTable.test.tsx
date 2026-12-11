@@ -144,3 +144,54 @@ test("download-button click does not change selection", async () => {
   expect(onDownload).toHaveBeenCalledTimes(1);
   expect(onSelect).not.toHaveBeenCalled();
 });
+
+test("link rows: Open always; non-YouTube link has no Download", async () => {
+  const user = userEvent.setup();
+  const onOpenLink = vi.fn();
+  const onDownload = vi.fn();
+  render(
+    <FileTable
+      rows={[
+        makeRow({
+          media_type: "link",
+          file_unique_id: "lnk-web",
+          file_name: "https://example.com/docs",
+        }),
+      ]}
+      onDownload={onDownload}
+      onOpenLink={onOpenLink}
+      selectedUniqueId={null}
+      onSelect={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByTitle("Open"));
+  expect(onOpenLink).toHaveBeenCalledTimes(1);
+  expect(onOpenLink.mock.calls[0][0].file_unique_id).toBe("lnk-web");
+  expect(screen.queryByTitle("Download")).not.toBeInTheDocument();
+  expect(onDownload).not.toHaveBeenCalled();
+});
+
+test("YouTube link row shows both Open and Download", async () => {
+  const user = userEvent.setup();
+  const onOpenLink = vi.fn();
+  const onDownload = vi.fn();
+  const yt = makeRow({
+    media_type: "link",
+    file_unique_id: "lnk-yt",
+    file_name: "https://youtu.be/dQw4w9WgXcQ",
+  });
+  render(
+    <FileTable
+      rows={[yt]}
+      onDownload={onDownload}
+      onOpenLink={onOpenLink}
+      selectedUniqueId={null}
+      onSelect={vi.fn()}
+    />,
+  );
+  expect(screen.getByTitle("Open")).toBeInTheDocument();
+  await user.click(screen.getByTitle("Download"));
+  expect(onDownload).toHaveBeenCalledWith([yt.row]);
+  await user.click(screen.getByTitle("Open"));
+  expect(onOpenLink.mock.calls[0][0].file_unique_id).toBe("lnk-yt");
+});

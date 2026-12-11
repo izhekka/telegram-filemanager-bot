@@ -1,12 +1,15 @@
-import { extractChatStructure, extractMediaFile } from "./telegram";
+import { extractChatStructure, extractLinks, extractMediaFile } from "./telegram";
 import {
   albumUpdateA,
   albumUpdateB,
   anonymousUpdate,
+  captionLinkUpdate,
   DATE,
   editedUpdate,
+  emojiLinkUpdate,
   FORUM_CHAT,
   generalTopicMediaUpdate,
+  linkOnlyUpdate,
   memberUpdate,
   photoUpdate,
   textUpdate,
@@ -153,4 +156,78 @@ test("structure: titled non-forum media records only the group", () => {
 test("structure: untitled non-forum updates and non-message updates yield nothing", () => {
   expect(extractChatStructure(videoUpdate)).toEqual([]);
   expect(extractChatStructure(memberUpdate)).toEqual([]);
+});
+
+test("extracts url and text_link entities as link rows", () => {
+  const rows = extractLinks(linkOnlyUpdate);
+  expect(rows).toHaveLength(2);
+  expect(rows[0].media_type).toBe("link");
+  expect(rows[0].file_name).toBe("https://youtu.be/dQw4w9WgXcQ");
+  // text_link uses the entity's target, not its display text.
+  expect(rows[1].file_name).toBe("https://example.com/docs");
+});
+
+test("link rows carry the message metadata and null media fields", () => {
+  const row = extractLinks(linkOnlyUpdate)[0];
+  expect(row).toEqual({
+    chat_id: -1001234567890,
+    message_id: 300,
+    message_thread_id: null,
+    media_type: "link",
+    file_unique_id: expect.stringMatching(/^lnk-[0-9a-f]{64}$/),
+    file_name: "https://youtu.be/dQw4w9WgXcQ",
+    mime_type: null,
+    file_size: null,
+    media_group_id: null,
+    sender_user_id: 987654321,
+    sender_name: "Yauheni",
+    caption: null,
+    message_date: new Date(DATE * 1000).toISOString(),
+  });
+});
+
+test("link file_unique_id is a stable hash of the url", () => {
+  const [a, b] = extractLinks(linkOnlyUpdate);
+  expect(a.file_unique_id).not.toBe(b.file_unique_id);
+  expect(extractLinks(linkOnlyUpdate)[0].file_unique_id).toBe(a.file_unique_id);
+});
+
+test("extract_links_survives_emoji_before_url", () => {
+  const rows = extractLinks(emojiLinkUpdate);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].file_name).toBe("https://example.com/a");
+});
+
+test("dedupes repeated urls within one message, keeping first order", () => {
+  const update = {
+    update_id: 1013,
+    message: {
+      message_id: 303,
+      from: { id: 1, first_name: "A" },
+      chat: { id: -1001234567890 },
+      date: DATE,
+      text: "https://example.com/x twice: https://example.com/x",
+      entities: [
+        { type: "url", offset: 0, length: 21 },
+        { type: "url", offset: 29, length: 21 },
+      ],
+    },
+  };
+  const rows = extractLinks(update);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].file_name).toBe("https://example.com/x");
+});
+
+test("caption links on media messages yield a link row beside the media row", () => {
+  expect(extractMediaFile(captionLinkUpdate)?.media_type).toBe("video");
+  const rows = extractLinks(captionLinkUpdate);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].media_type).toBe("link");
+  expect(rows[0].file_name).toBe("https://youtu.be/abc123");
+  expect(rows[0].caption).toBe("mirror: https://youtu.be/abc123");
+});
+
+test("no entities means no link rows", () => {
+  expect(extractLinks(textUpdate)).toEqual([]);
+  expect(extractLinks(memberUpdate)).toEqual([]);
 });

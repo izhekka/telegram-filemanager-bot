@@ -155,6 +155,51 @@ pub trait ThumbSource: Send + Sync {
     ) -> Result<Vec<u8>, ThumbFetchError>;
 }
 
+// --- link-row (YouTube) thumbnail fetch ---
+
+/// Outcome of an HTTP thumbnail fetch: `Permanent` negatives may write the
+/// `.none` marker (like `ThumbFetchError::NoThumb`); `Transient` failures
+/// must write neither marker nor memo, or one network blip would kill the
+/// preview for good.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ThumbHttpDisposition {
+    Permanent,
+    Transient,
+}
+
+/// Which 4xx/5xx answers are worth remembering as "no thumbnail ever".
+pub fn classify_http_status(status: u16) -> ThumbHttpDisposition {
+    match status {
+        400 | 403 | 404 | 410 => ThumbHttpDisposition::Permanent,
+        _ => ThumbHttpDisposition::Transient,
+    }
+}
+
+/// Fetch raw thumbnail bytes over plain HTTP (YouTube static thumbs — no
+/// auth, no API). Transport errors and transient statuses surface as `Err`;
+/// permanent statuses answer with the disposition instead of bytes.
+pub async fn fetch_url_bytes(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<Result<Vec<u8>, ThumbHttpDisposition>, String> {
+    let res = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("thumb fetch: {e}"))?;
+    let status = res.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Ok(Err(classify_http_status(status)));
+    }
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| format!("thumb body: {e}"))?
+        .to_vec();
+    Ok(Ok(bytes))
+}
+
 /// Steps 1-3 of the command flow: disk hit / none marker / session memo —
 /// everything answerable without the MTProto source. `None` = must fetch.
 pub fn cached_answer(
@@ -499,6 +544,28 @@ mod tests {
         assert!(!uid_is_safe("a/b"));
         assert!(!uid_is_safe("a\\b"));
         assert!(!uid_is_safe("a\0b"));
+    }
+
+    // --- link-row thumbnail fetch (Review Focus 3: no cache poisoning) ---
+
+    #[test]
+    fn classify_http_permanent_vs_transient() {
+        // Permanent negatives may write the .none marker.
+        assert_eq!(classify_http_status(404), ThumbHttpDisposition::Permanent);
+        assert_eq!(classify_http_status(403), ThumbHttpDisposition::Permanent);
+        assert_eq!(classify_http_status(410), ThumbHttpDisposition::Permanent);
+        // Transient failures must write neither marker nor memo.
+        assert_eq!(classify_http_status(500), ThumbHttpDisposition::Transient);
+        assert_eq!(classify_http_status(429), ThumbHttpDisposition::Transient);
+        assert_eq!(classify_http_status(503), ThumbHttpDisposition::Transient);
+    }
+
+    #[test]
+    fn yt_thumb_url_built_from_id() {
+        assert_eq!(
+            crate::links::yt_thumb_url("dQw4w9WgXcQ"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        );
     }
 
     fn variant(located: bool, bytes: usize, width: i32, height: i32) -> ThumbVariant {

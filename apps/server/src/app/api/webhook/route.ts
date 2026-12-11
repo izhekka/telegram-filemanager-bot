@@ -1,6 +1,6 @@
 import { verifyTelegramSecret, parseTeamChatIds } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { extractChatStructure, extractMediaFile } from "@/lib/telegram";
+import { extractChatStructure, extractLinks, extractMediaFile } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
@@ -24,11 +24,15 @@ export async function POST(req: Request): Promise<Response> {
 
   const allowed = parseTeamChatIds(process.env.TEAM_CHAT_IDS);
 
-  const row = extractMediaFile(update);
-  if (row !== null && allowed.has(row.chat_id)) {
+  // Media row (if any) plus every link row, in one upsert under the widened
+  // dedup key — sibling link rows of one message must all survive.
+  const rows = [extractMediaFile(update), ...extractLinks(update)].filter(
+    (r) => r !== null && allowed.has(r.chat_id),
+  );
+  if (rows.length > 0) {
     const { error } = await getSupabaseAdmin()
       .from("media_files")
-      .upsert(row, { onConflict: "chat_id,message_id" });
+      .upsert(rows, { onConflict: "chat_id,message_id,file_unique_id" });
     if (error) {
       // Never fail the webhook: Telegram would retry a successful ingest.
       console.error("webhook: upsert failed:", error.message);

@@ -27,6 +27,7 @@ function renderSidebar(overrides: Record<string, unknown> = {}) {
     onEditServer: vi.fn(),
     onDeleteServer: vi.fn(),
     onOpenAddServer: vi.fn(),
+    onOpenSettings: vi.fn(),
     ...overrides,
   };
   render(<AppSidebar {...props} />);
@@ -154,6 +155,7 @@ test("width animates and the slide clips content without squishing it", () => {
     onEditServer: vi.fn(),
     onDeleteServer: vi.fn(),
     onOpenAddServer: vi.fn(),
+    onOpenSettings: vi.fn(),
   };
   const { rerender, container } = render(
     <AppSidebar collapsed={false} width={200} {...base} />,
@@ -163,4 +165,16 @@ test("width animates and the slide clips content without squishing it", () => {
   expect(aside.className).toContain("transition-[width]");
   rerender(<AppSidebar collapsed={true} width={200} {...base} />);
   expect(aside.style.width).toBe("40px");
+});
+
+test("settings button sits below Add server and fires onOpenSettings", async () => {
+  const user = userEvent.setup();
+  const props = renderSidebar();
+  const addBtn = screen.getByTitle("Add server");
+  const settingsBtn = screen.getByTitle("Settings");
+  expect(settingsBtn).toBeInTheDocument();
+  // Below = settings is a later sibling in the shared footer column.
+  expect(addBtn.compareDocumentPosition(settingsBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.click(settingsBtn);
+  expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
 });

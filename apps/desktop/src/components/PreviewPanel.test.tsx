@@ -72,7 +72,7 @@ test("a resolved thumb renders as the image with the name below", async () => {
   const img = await screen.findByRole("img");
   expect(img).toHaveAttribute("src", "data:image/jpeg;base64,abc");
   expect(screen.getByText("holiday.jpg")).toBeInTheDocument();
-  expect(getThumbnail).toHaveBeenCalledWith("srv", expect.objectContaining({ file_unique_id: "uniq1" }));
+  expect(getThumbnail).toHaveBeenCalledWith("srv", expect.objectContaining({ file_unique_id: "uniq1" }), undefined);
 });
 
 test("a null answer (no thumb) renders the type icon + name", async () => {
@@ -111,4 +111,36 @@ test("a rapid reselect renders only the latest row's result", async () => {
   release1("data:image/jpeg;base64,first-too-late");
   const img = await screen.findByRole("img");
   expect(img).toHaveAttribute("src", "data:image/jpeg;base64,second");
+});
+
+test("link rows fetch with their url; media rows never pass one", async () => {
+  getThumbnail.mockResolvedValue(null);
+  const { rerender } = render(
+    <PreviewPanel
+      serverId="srv"
+      selected={makeRow({
+        media_type: "link",
+        file_unique_id: "lnk-abc",
+        file_name: "https://youtu.be/dQw4w9WgXcQ",
+      })}
+    />,
+  );
+  await screen.findByText("https://youtu.be/dQw4w9WgXcQ");
+  expect(getThumbnail).toHaveBeenCalledWith(
+    "srv",
+    expect.objectContaining({ file_unique_id: "lnk-abc" }),
+    "https://youtu.be/dQw4w9WgXcQ",
+  );
+  rerender(
+    <PreviewPanel
+      serverId="srv"
+      selected={makeRow({ media_type: "video", file_unique_id: "u9" })}
+    />,
+  );
+  await screen.findByText("holiday.jpg");
+  expect(getThumbnail).toHaveBeenLastCalledWith(
+    "srv",
+    expect.objectContaining({ file_unique_id: "u9" }),
+    undefined,
+  );
 });

@@ -27,6 +27,9 @@ pub struct AppState {
     /// Session-scoped thumbnail memo: file_unique_id → data URL for thumbs
     /// fetched this session (the disk cache answers for older ones).
     pub thumbs_memo: Mutex<HashMap<String, String>>,
+    /// Live yt-dlp children keyed by download id (cancel = kill + remove;
+    /// the spawned task notices the removal and reports "cancelled").
+    pub yt_runs: Mutex<HashMap<String, tokio::process::Child>>,
 }
 
 impl AppState {
@@ -348,8 +351,10 @@ impl<R: tauri::Runtime> crate::downloader::SourceResolver for EngineResolver<R> 
 /// media has no thumbnail (negative result, persisted as a `.none` marker);
 /// `Err` = transient failure (gone, flood, transport — retry on re-select).
 /// Flow (spec §Design): disk cache → none marker → session memo → fetch.
-/// Never touches the download queue; connects are serialized per server by
-/// `ensure_source`'s connect guard.
+/// Link rows pass their `url`: YouTube thumbs come over plain HTTP from
+/// ytimg (a `.none` marker is written only for permanent negatives —
+/// transient failures write nothing, per the media path's cache-poisoning
+/// rule); other links are a permanent negative. No MTProto connect here.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_thumbnail<R: tauri::Runtime>(
     app: AppHandle<R>,
@@ -357,6 +362,7 @@ pub async fn get_thumbnail<R: tauri::Runtime>(
     chat_id: i64,
     message_id: i64,
     file_unique_id: String,
+    url: Option<String>,
 ) -> Result<Option<String>, String> {
     let state = app.state::<AppState>();
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -369,6 +375,47 @@ pub async fn get_thumbnail<R: tauri::Runtime>(
     if let Some(answer) = crate::thumbs::cached_answer(&dir, &state.thumbs_memo, &file_unique_id)
     {
         return answer;
+    }
+    if let Some(url) = url {
+        return match crate::links::youtube_id(&url) {
+            None => {
+                // Permanent negative: a link with no YouTube thumbnail.
+                crate::thumbs::write_none_marker(&dir, &file_unique_id)
+                    .map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+            Some(id) => {
+                let client = reqwest::Client::new();
+                let fetched =
+                    crate::thumbs::fetch_url_bytes(&client, &crate::links::yt_thumb_url(&id))
+                        .await?;
+                match fetched {
+                    Err(crate::thumbs::ThumbHttpDisposition::Permanent) => {
+                        crate::thumbs::write_none_marker(&dir, &file_unique_id)
+                            .map_err(|e| e.to_string())?;
+                        Ok(None)
+                    }
+                    // Transient: no marker, no memo — retry on re-select.
+                    Err(_) => Err("thumb fetch failed transiently".into()),
+                    Ok(bytes) => {
+                        let Some(mime) = crate::thumbs::sniff_mime(&bytes) else {
+                            crate::thumbs::write_none_marker(&dir, &file_unique_id)
+                                .map_err(|e| e.to_string())?;
+                            return Ok(None);
+                        };
+                        crate::thumbs::store(&dir, &file_unique_id, mime, &bytes)
+                            .map_err(|e| e.to_string())?;
+                        let data_url = crate::thumbs::data_url(mime, &bytes);
+                        state
+                            .thumbs_memo
+                            .lock()
+                            .unwrap()
+                            .insert(file_unique_id.clone(), data_url.clone());
+                        Ok(Some(data_url))
+                    }
+                }
+            }
+        };
     }
     let source = ensure_source(&app, &server_id).await?;
     crate::thumbs::resolve_thumbnail(
@@ -472,6 +519,96 @@ pub fn enqueue_download(
     Ok(state.queue.enqueue(item))
 }
 
+/// Download a YouTube link via the managed yt-dlp (separate lane from the
+/// MTProto queue — no server involved). Emits the same download:// events
+/// the MTProto lane uses; progress carries the video url as
+/// `file_unique_id` so the panel can name the item. Pause/resume: not
+/// supported (the DownloadsPanel hides those buttons for yt ids).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn enqueue_youtube_download<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    url: String,
+    dir: String,
+) -> Result<String, String> {
+    // Validation first: nothing spawns for non-YouTube urls (exact message
+    // is a dispatch-test pin).
+    if crate::links::youtube_id(&url).is_none() {
+        return Err("not a youtube url".into());
+    }
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let bin = crate::ytdlp::ensure_binary(&app_data).await?;
+    let args = crate::ytdlp::download_args(&url, std::path::Path::new(&dir));
+    let id = uuid::Uuid::new_v4().to_string();
+
+    use std::process::Stdio;
+    let mut child = tokio::process::Command::new(&bin)
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("yt-dlp spawn: {e}"))?;
+    let stdout = child.stdout.take().expect("piped stdout");
+
+    let state = app.state::<AppState>();
+    state.yt_runs.lock().unwrap().insert(id.clone(), child);
+
+    let app2 = app.clone();
+    let run_id = id.clone();
+    let run_url = url.clone();
+    tauri::async_runtime::spawn(async move {
+        use tauri::Emitter;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut lines = BufReader::new(stdout).lines();
+        let mut final_path: Option<String> = None;
+        let mut destination: Option<String> = None;
+        loop {
+            let line = match lines.next_line().await {
+                Ok(Some(l)) => l,
+                _ => break,
+            };
+            // The --print after_move:filepath answer: a bare path line.
+            if !line.starts_with('[') && !line.trim().is_empty() {
+                final_path = Some(line.trim().to_string());
+                continue;
+            }
+            if let Some(dest) = line.strip_prefix("[download] Destination:") {
+                destination = Some(dest.trim().to_string());
+            }
+            if let Some((pct, total)) = crate::ytdlp::parse_progress(&line) {
+                let bytes = total.map(|t| ((pct / 100.0) * t as f64) as u64).unwrap_or(0);
+                let _ = app2.emit(
+                    "download://progress",
+                    json!({ "id": run_id, "file_unique_id": run_url, "bytes": bytes, "total": total.unwrap_or(0) }),
+                );
+            }
+        }
+        // Cancel path: cancel_download removed + killed the child; stdout
+        // closed early and there is no Child left to wait on.
+        let state = app2.state::<AppState>();
+        let Some(mut child) = state.yt_runs.lock().unwrap().remove(&run_id) else {
+            let _ = app2.emit(
+                "download://failed",
+                json!({ "id": run_id, "error": "cancelled" }),
+            );
+            return;
+        };
+        let status = child.wait().await.map_err(|e| e.to_string());
+        let outcome = match status {
+            Ok(st) => crate::ytdlp::download_outcome(st.success(), final_path.or(destination), false),
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(path) => {
+                let _ = app2.emit("download://done", json!({ "id": run_id, "path": path }));
+            }
+            Err(error) => {
+                let _ = app2.emit("download://failed", json!({ "id": run_id, "error": error }));
+            }
+        }
+    });
+    Ok(id)
+}
+
 #[tauri::command]
 pub fn pause_downloads(state: State<'_, AppState>) {
     state.queue.pause_all();
@@ -494,6 +631,12 @@ pub fn resume_download(state: State<'_, AppState>, id: String) {
 
 #[tauri::command]
 pub fn cancel_download(state: State<'_, AppState>, id: String) {
+    // yt-dlp lane first: remove + kill; its task reports "cancelled".
+    let child = state.yt_runs.lock().unwrap().remove(&id);
+    if let Some(mut c) = child {
+        let _ = c.start_kill();
+        return;
+    }
     state.queue.cancel(&id);
 }
 
@@ -505,6 +648,11 @@ pub fn reveal_in_folder(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn open_file(path: String) -> Result<(), String> {
     crate::reveal::open(&path)
+}
+
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    crate::reveal::open_url(&url)
 }
 
 #[cfg(test)]
@@ -572,6 +720,7 @@ mod tests {
             engines: tokio::sync::Mutex::new(HashMap::new()),
             thumbs_memo: Mutex::new(HashMap::new()),
             connect_guards: Mutex::new(HashMap::new()),
+            yt_runs: Mutex::new(HashMap::new()),
         });
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
@@ -611,6 +760,99 @@ mod tests {
                      with borrowed State is not dispatching (the webview's \
                      promise never settles, hence 'Save visually does nothing')"
                 );
+            }
+        }
+    }
+
+    /// Trust-boundary regression (Review Focus 4): a non-http url must be
+    /// rejected by the command's own guard. Exact-message assert — an
+    /// arg-mapping failure ("invalid args ...") also contains "invalid",
+    /// which must not pass.
+    #[test]
+    fn open_url_rejects_non_http_schemes() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![open_url])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let res = tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "open_url".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(json!({ "url": "file:///etc/passwd" })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        );
+        match res {
+            Ok(_) => panic!("file:// url must not reach the OS opener"),
+            Err(e) => {
+                let msg = e.to_string();
+                assert!(
+                    msg.contains("unsupported url scheme"),
+                    "expected the scheme guard, got: {msg}"
+                );
+            }
+        }
+    }
+
+    /// Validation runs before any download/network work: a non-YouTube url
+    /// must fail with the pinned message (exact assert — the rename_all
+    /// arg-mapping failure mode also mentions keys, not this text).
+    #[test]
+    fn enqueue_youtube_download_rejects_non_youtube_urls() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![enqueue_youtube_download])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            tauri::async_runtime::block_on(StateDb::open(&tmp.path().join("state.sqlite")))
+                .unwrap(),
+        );
+        app.manage(AppState {
+            settings: Mutex::new(vec![]),
+            db: std::sync::Arc::clone(&db),
+            queue: Arc::new(Queue::new(
+                db,
+                Arc::new(TestSleeper),
+                Arc::new(TestSpace),
+                Arc::new(CountingSink(AtomicU8::new(0))),
+                Arc::new(DeadResolver),
+            )),
+            engines: tokio::sync::Mutex::new(HashMap::new()),
+            thumbs_memo: Mutex::new(HashMap::new()),
+            connect_guards: Mutex::new(HashMap::new()),
+            yt_runs: Mutex::new(HashMap::new()),
+        });
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let res = tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "enqueue_youtube_download".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(json!({
+                    "url": "https://example.com/x",
+                    "dir": "/tmp"
+                })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        );
+        match res {
+            Ok(_) => panic!("non-youtube url must not enqueue"),
+            Err(e) => {
+                let msg = e.to_string();
+                assert!(msg.contains("not a youtube url"), "got: {msg}");
             }
         }
     }
@@ -665,6 +907,7 @@ mod tests {
             engines: tokio::sync::Mutex::new(HashMap::new()),
             thumbs_memo: Mutex::new(HashMap::new()),
             connect_guards: Mutex::new(HashMap::new()),
+            yt_runs: Mutex::new(HashMap::new()),
         }
     }
 
@@ -715,6 +958,7 @@ mod tests {
             engines: tokio::sync::Mutex::new(HashMap::new()),
             thumbs_memo: Mutex::new(HashMap::new()),
             connect_guards: Mutex::new(HashMap::new()),
+            yt_runs: Mutex::new(HashMap::new()),
         });
         let webview = tauri::WebviewWindowBuilder::new(&app, "traversal", Default::default())
             .build()
@@ -788,6 +1032,7 @@ mod tests {
             engines: tokio::sync::Mutex::new(HashMap::new()),
             thumbs_memo: Mutex::new(HashMap::new()),
             connect_guards: Mutex::new(HashMap::new()),
+            yt_runs: Mutex::new(HashMap::new()),
         });
         app
     }

@@ -6,13 +6,22 @@ import { installMockRuntime, mockEmit } from "./mockRuntime";
 
 installMockRuntime();
 
-test("load_catalog returns 12 seeded rows covering all 8 media types", async () => {
+test("load_catalog returns 14 seeded rows covering all 9 media types", async () => {
   const rows = (await invoke("load_catalog", {
     server_id: "srv-1",
     params: {},
   })) as CatalogRow[];
-  expect(rows).toHaveLength(12);
+  expect(rows).toHaveLength(14);
   expect(new Set(rows.map((r) => r.row.media_type))).toEqual(new Set(MEDIA_TYPES));
+});
+
+test("load_catalog filters by the types param", async () => {
+  const rows = (await invoke("load_catalog", {
+    server_id: "srv-1",
+    params: { types: "link" },
+  })) as CatalogRow[];
+  expect(rows).toHaveLength(2);
+  expect(rows.every((r) => r.row.media_type === "link")).toBe(true);
 });
 
 test("load_catalog filters by media_type", async () => {

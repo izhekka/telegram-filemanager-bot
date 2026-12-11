@@ -1,6 +1,7 @@
 import type { CatalogRow } from "../catalog";
 import { mediaTypeDotClass } from "../lib/mediaTypeColors";
 import { formatBytes, formatDate } from "../lib/format";
+import { youtubeId } from "../lib/youtube";
 import {
   Table,
   TableBody,
@@ -10,11 +11,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
+import { Download, ExternalLink } from "lucide-react";
 
 interface Props {
   rows: CatalogRow[];
   onDownload: (rows: CatalogRow["row"][]) => void;
+  /** Link rows only: open the row's URL in the system browser. */
+  onOpenLink?: (row: CatalogRow["row"]) => void;
   /** file_unique_id of the selected row (drives the Preview panel). */
   selectedUniqueId: string | null;
   onSelect: (row: CatalogRow) => void;
@@ -24,7 +27,13 @@ interface Props {
 // (vertical + horizontal), medium-weight muted header, sticky header and
 // right-stuck action column (ui/table.tsx drops the container overflow so
 // the main pane stays the sticky scrollport).
-export default function FileTable({ rows, onDownload, selectedUniqueId, onSelect }: Props) {
+export default function FileTable({
+  rows,
+  onDownload,
+  onOpenLink,
+  selectedUniqueId,
+  onSelect,
+}: Props) {
   return (
     <Table className="w-full text-xs">
       <TableHeader>
@@ -73,20 +82,51 @@ export default function FileTable({ rows, onDownload, selectedUniqueId, onSelect
               {formatDate(r.row.message_date)}
             </TableCell>
             <TableCell className="sticky right-0 z-10 border-b border-border/50 bg-card px-2 py-1 text-center">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Download"
-                aria-label="Download"
-                disabled={r.unavailable}
-                onClick={(e) => {
-                  // A download click is not a selection click (row onClick).
-                  e.stopPropagation();
-                  onDownload([r.row]);
-                }}
-              >
-                <Download className="size-3.5" />
-              </Button>
+              {r.row.media_type === "link" ? (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title="Open"
+                    aria-label="Open"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLink?.(r.row);
+                    }}
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </Button>
+                  {youtubeId(r.row.file_name ?? "") !== null && (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      title="Download"
+                      aria-label="Download"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDownload([r.row]);
+                      }}
+                    >
+                      <Download className="size-3.5" />
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="Download"
+                  aria-label="Download"
+                  disabled={r.unavailable}
+                  onClick={(e) => {
+                    // A download click is not a selection click (row onClick).
+                    e.stopPropagation();
+                    onDownload([r.row]);
+                  }}
+                >
+                  <Download className="size-3.5" />
+                </Button>
+              )}
             </TableCell>
           </TableRow>
         ))}

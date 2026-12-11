@@ -10,6 +10,8 @@ use crate::types::{ApiError, FilesResponse, TgConfig};
 pub struct ListParams {
     pub q: Option<String>,
     pub media_type: Option<String>,
+    /// Comma-separated visibility filter (settings); server maps to `.in`.
+    pub types: Option<String>,
     pub chat_id: Option<i64>,
     pub limit: i32,
     pub offset: i32,
@@ -20,6 +22,7 @@ impl Default for ListParams {
         ListParams {
             q: None,
             media_type: None,
+            types: None,
             chat_id: None,
             limit: 50,
             offset: 0,
@@ -35,6 +38,9 @@ impl fmt::Display for ListParams {
         }
         if let Some(m) = &self.media_type {
             parts.push(format!("media_type={}", urlencode(m)));
+        }
+        if let Some(t) = &self.types {
+            parts.push(format!("types={}", urlencode(t)));
         }
         if let Some(c) = self.chat_id {
             parts.push(format!("chat_id={c}"));
@@ -134,6 +140,19 @@ impl ArchiveClient {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_params_display_includes_types_param() {
+        let p = ListParams {
+            types: Some("video,link".into()),
+            ..Default::default()
+        };
+        let q = format!("{p}");
+        // Comma is escaped by urlencode; the server's searchParams decodes it.
+        assert!(q.contains("types=video%2Clink"), "{q}");
+        let d = ListParams::default();
+        assert!(!format!("{d}").contains("types="));
+    }
+
     use super::*;
     use axum::Router;
     use axum::routing::get as route_get;
@@ -217,6 +236,7 @@ mod tests {
         let p = ListParams {
             q: Some("review".into()),
             media_type: Some("video".into()),
+            types: None,
             chat_id: Some(-1001234567890),
             limit: 100,
             offset: 50,

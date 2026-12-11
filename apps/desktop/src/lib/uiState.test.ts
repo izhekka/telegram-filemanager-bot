@@ -59,3 +59,29 @@ test("non-string expansion entries are dropped", () => {
   );
   expect(loadUiState(["srv-1"]).expandedServerIds).toEqual(["srv-1"]);
 });
+
+test("visibleTypes round-trips and invalid entries are dropped", () => {
+  saveUiState({
+    selectedServerId: null,
+    selectedChatId: null,
+    expandedServerIds: [],
+    sidebarWidth: 160,
+    visibleTypes: ["photo", "link", "blob", 42 as unknown as string],
+  });
+  expect(loadUiState([]).visibleTypes).toEqual(["photo", "link"]);
+});
+
+test("visibleTypes absent stays undefined (all types visible)", () => {
+  expect(loadUiState([]).visibleTypes).toBeUndefined();
+});
+
+test("visibleTypes empty array means hide everything", () => {
+  saveUiState({
+    selectedServerId: null,
+    selectedChatId: null,
+    expandedServerIds: [],
+    sidebarWidth: 160,
+    visibleTypes: [],
+  });
+  expect(loadUiState([]).visibleTypes).toEqual([]);
+});

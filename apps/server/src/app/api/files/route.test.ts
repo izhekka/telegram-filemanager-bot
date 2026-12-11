@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
   chain.select = vi.fn(() => chain);
   chain.or = vi.fn(() => chain);
   chain.eq = vi.fn(() => chain);
+  chain.in = vi.fn(() => chain);
   chain.order = vi.fn(() => chain);
   chain.range = vi.fn(() => chain);
   chain.then = (onOk: (v: unknown) => unknown, onErr: (e: unknown) => unknown) =>
@@ -101,4 +102,27 @@ test("q builds the ilike or-filter", async () => {
 test("media_type filter reaches .eq", async () => {
   await get("?media_type=video");
   expect(mocks.chain.eq).toHaveBeenCalledWith("media_type", "video");
+});
+
+test("types filter reaches .in", async () => {
+  await get("?types=video,link");
+  expect(mocks.chain.in).toHaveBeenCalledWith("media_type", ["video", "link"]);
+});
+
+test("types rejects unknown or empty values", async () => {
+  for (const q of ["?types=bogus", "?types=video,bogus", "?types=", "?types= , ,"]) {
+    const res = await get(q);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("invalid_query");
+  }
+});
+
+test("types absent leaves the query unchanged", async () => {
+  await get("?media_type=video");
+  expect(mocks.chain.in).not.toHaveBeenCalled();
+});
+
+test("types dedupes and trims", async () => {
+  await get("?types= video, video ,link");
+  expect(mocks.chain.in).toHaveBeenCalledWith("media_type", ["video", "link"]);
 });

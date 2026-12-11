@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Settings, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ChatRow, ServerInfo } from "../lib/tauri";
 
@@ -24,6 +24,7 @@ interface Props {
   onEditServer: (id: string) => void;
   onDeleteServer: (id: string) => void;
   onOpenAddServer: () => void;
+  onOpenSettings: () => void;
 }
 
 /** Server label: the URL host (no stored name field). */
@@ -56,6 +57,7 @@ export default function AppSidebar({
   onEditServer,
   onDeleteServer,
   onOpenAddServer,
+  onOpenSettings,
 }: Props) {
   const w = collapsed ? 40 : width;
   return (
@@ -173,7 +175,7 @@ export default function AppSidebar({
           );
         })}
       </div>
-      <div className="p-1" style={{ width: w }}>
+      <div className="flex flex-col gap-0.5 p-1" style={{ width: w }}>
         <Button
           variant="ghost"
           size="sm"
@@ -183,6 +185,17 @@ export default function AppSidebar({
         >
           <Plus className="size-3.5 shrink-0" />
           {!collapsed && <span className="truncate">Add server</span>}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={collapsed ? "w-full justify-center px-0" : "w-full justify-start"}
+          title="Settings"
+          aria-label="Settings"
+          onClick={onOpenSettings}
+        >
+          <Settings className="size-3.5 shrink-0" />
+          {!collapsed && <span className="truncate">Settings</span>}
         </Button>
       </div>
     </aside>

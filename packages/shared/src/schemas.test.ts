@@ -35,7 +35,7 @@ const chatRow = {
   updated_at: "2026-12-05T18:03:12.400Z",
 };
 
-test("MEDIA_TYPES pins the spec's eight values", () => {
+test("MEDIA_TYPES pins the spec's nine values", () => {
   expect([...MEDIA_TYPES]).toEqual([
     "photo",
     "document",
@@ -45,6 +45,7 @@ test("MEDIA_TYPES pins the spec's eight values", () => {
     "video_note",
     "animation",
     "sticker",
+    "link",
   ]);
 });
 
