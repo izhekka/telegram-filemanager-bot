@@ -1,9 +1,17 @@
-# Desktop release: bump version in apps/desktop/src-tauri/tauri.conf.json on
-# main, then run this workflow from the main branch. Tag collisions fail loudly.
+# Desktop release: run from main and pick patch/minor/major. The new version is
+# the latest desktop-v* tag plus the bump (tauri.conf.json version if no tag
+# yet). It is written into tauri.conf.json on the runner only - nothing is
+# committed, the tags are the source of truth. Tag collisions fail loudly.
 name: release-desktop
 
 on:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
@@ -35,18 +43,34 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Bump version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const f = "apps/desktop/src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(f, "utf8"));
+            const tags = require("child_process")
+              .execSync("git ls-remote --tags origin \"desktop-v*\"", { encoding: "utf8" })
+              .split("\n")
+              .map((l) => (l.match(/refs\/tags\/desktop-v(\d+\.\d+\.\d+)$/) || [])[1])
+              .filter(Boolean)
+              .map((v) => v.split(".").map(Number))
+              .sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
+            const base = tags.pop() || String(conf.version).split(".").map(Number);
+            if (base.length !== 3 || base.some(Number.isNaN)) throw new Error("bad base version");
+            const i = { major: 0, minor: 1, patch: 2 }[process.env.BUMP];
+            base[i] += 1;
+            for (let j = i + 1; j < 3; j++) base[j] = 0;
+            conf.version = base.join(".");
+            fs.writeFileSync(f, JSON.stringify(conf, null, 2) + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "version=" + conf.version + "\n");
+          '
+
       - name: Build Windows NSIS bundle
         run: pnpm --filter desktop tauri build --bundles nsis
-
-      - name: Read app version
-        id: version
-        run: |
-          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
-          case "$version" in undefined|null|"" )
-            echo "::error::missing version in apps/desktop/src-tauri/tauri.conf.json" >&2
-            exit 1 ;;
-          esac
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Create release
         env:
