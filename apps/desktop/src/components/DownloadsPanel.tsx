@@ -98,7 +98,17 @@ export default function DownloadsPanel({ namesByUniqueId, ytIds }: Props) {
         next.set(
           e.payload.id,
           old
-            ? { ...old, state: "done", path: e.payload.path }
+            ? {
+                ...old,
+                // Name unresolved (a yt-dlp link shows its URL): use the
+                // saved file's name, i.e. the video title.
+                name:
+                  old.name === old.fileUniqueId
+                    ? e.payload.path.split(/[\\/]/).pop() || old.name
+                    : old.name,
+                state: "done",
+                path: e.payload.path,
+              }
             : // No prior progress (>250ms/1% emission threshold): surface the
               // file anyway, named from the done event's path.
               {
@@ -145,9 +155,11 @@ export default function DownloadsPanel({ namesByUniqueId, ytIds }: Props) {
       )}
       {list.map((item) => (
         <div className="flex flex-col gap-1 py-0.5" key={item.id}>
-          {item.state !== "done" && item.state !== "failed" && item.total > 0 && (
+          {item.state !== "done" && item.state !== "failed" && (
+            // Unknown total (value null) → Base UI renders the indeterminate,
+            // striped, animated bar.
             <Progress
-              value={(item.bytes / item.total) * 100}
+              value={item.total > 0 ? (item.bytes / item.total) * 100 : null}
               variant="success"
             />
           )}
@@ -156,10 +168,12 @@ export default function DownloadsPanel({ namesByUniqueId, ytIds }: Props) {
               <span className="truncate font-medium text-xs">
                 {item.name || item.fileUniqueId || item.id}
               </span>
-              {item.state !== "done" && item.state !== "failed" && item.total > 0 && (
+              {item.state !== "done" && item.state !== "failed" && (
                 <span className="text-muted-foreground text-[0.65rem]">
-                  {formatBytes(item.bytes)} / {formatBytes(item.total)}
-                  {item.state === "active" && !item.paused && item.firstProgressAt !== null && " "}
+                  {item.total > 0
+                    ? `${formatBytes(item.bytes)} / ${formatBytes(item.total)}`
+                    : formatBytes(item.bytes)}
+                  {item.state === "active" && !item.paused && item.total > 0 && speedText(item)}
                 </span>
               )}
             </span>
@@ -228,9 +242,6 @@ export default function DownloadsPanel({ namesByUniqueId, ytIds }: Props) {
           {item.state === "failed" && (
             <span className="text-destructive text-xs">{item.error}</span>
           )}
-          {item.state === "active" && !item.paused && item.firstProgressAt !== null && item.total > 0 && (
-            <SpeedLine item={item} />
-          )}
         </div>
       ))}
     </div>
@@ -246,13 +257,10 @@ export default function DownloadsPanel({ namesByUniqueId, ytIds }: Props) {
   }
 }
 
-function SpeedLine({ item }: { item: QueueItem }) {
-  if (item.firstProgressAt === null) return null;
+/** " · 3.3 MiB/s · ETA 19s" (empty before the first progress event). */
+function speedText(item: QueueItem): string {
+  if (item.firstProgressAt === null) return "";
   const elapsed = Date.now() - item.firstProgressAt;
   const { bps, etaSec } = speedEta(elapsed, item.bytes, item.total);
-  return (
-    <span className="text-muted-foreground text-xs">
-      {formatBytes(bps)}/s{etaSec !== null ? ` · ETA ${etaSec}s` : ""}
-    </span>
-  );
+  return ` · ${formatBytes(bps)}/s${etaSec !== null ? ` · ETA ${etaSec}s` : ""}`;
 }

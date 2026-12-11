@@ -93,11 +93,15 @@ test("Pause/Cancel icons call the per-item commands; Resume appears after pause"
   expect(tauri.cancelDownload).toHaveBeenCalledWith("a1");
 });
 
-test("active item with total 0: no bar, pause/cancel still present", async () => {
+test("active item with unknown total: striped bar + downloaded volume, pause/cancel present", async () => {
   renderPanel();
   await flushSubs();
-  emit("download://progress", { id: "a1", file_unique_id: "fu-1", bytes: 0, total: 0 });
-  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  emit("download://progress", { id: "a1", file_unique_id: "fu-1", bytes: 2048, total: 0 });
+  const bar = screen.getByRole("progressbar");
+  expect(bar.querySelector("[data-slot=progress-indicator]")).toHaveAttribute(
+    "data-indeterminate",
+  );
+  expect(screen.getByText("2.0 KiB")).toBeInTheDocument();
   expect(screen.getByTitle("Pause")).toBeInTheDocument();
   expect(screen.getByTitle("Cancel")).toBeInTheDocument();
 });
@@ -147,4 +151,20 @@ test("yt lane items hide pause/resume, keep cancel", async () => {
   // A regular (queue) item still shows Pause.
   emit("download://progress", { id: "mt-1", file_unique_id: "fu-1", bytes: 512, total: 2048 });
   expect(screen.getByTitle("Pause")).toBeInTheDocument();
+});
+
+test("size and speed/ETA share one line, separated by a middle dot", async () => {
+  renderPanel();
+  await flushSubs();
+  emit("download://progress", { id: "a1", file_unique_id: "fu-1", bytes: 512, total: 2048 });
+  expect(screen.getByText(/512 B \/ 2\.0 KiB · .+\/s/)).toBeInTheDocument();
+});
+
+test("done: an item named by its unresolved id takes the saved file's name", async () => {
+  renderPanel();
+  await flushSubs();
+  emit("download://progress", { id: "yt-1", file_unique_id: "https://youtu.be/x", bytes: 1, total: 0 });
+  emit("download://done", { id: "yt-1", path: "/dl/My Video.mp4" });
+  expect(screen.getByText("My Video.mp4")).toBeInTheDocument();
+  expect(screen.queryByText("https://youtu.be/x")).not.toBeInTheDocument();
 });

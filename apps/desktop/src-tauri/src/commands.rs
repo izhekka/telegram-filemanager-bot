@@ -537,17 +537,19 @@ pub async fn enqueue_youtube_download<R: tauri::Runtime>(
     }
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let bin = crate::ytdlp::ensure_binary(&app_data).await?;
-    let args = crate::ytdlp::download_args(&url, std::path::Path::new(&dir));
+    let ffmpeg = crate::ytdlp::ensure_ffmpeg(&app_data).await?;
+    let args = crate::ytdlp::download_args(&url, std::path::Path::new(&dir), &ffmpeg);
     let id = uuid::Uuid::new_v4().to_string();
 
     use std::process::Stdio;
     let mut child = tokio::process::Command::new(&bin)
         .args(&args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("yt-dlp spawn: {e}"))?;
     let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
 
     let state = app.state::<AppState>();
     state.yt_runs.lock().unwrap().insert(id.clone(), child);
@@ -558,6 +560,13 @@ pub async fn enqueue_youtube_download<R: tauri::Runtime>(
     tauri::async_runtime::spawn(async move {
         use tauri::Emitter;
         use tokio::io::{AsyncBufReadExt, BufReader};
+        // Drain stderr concurrently (a full pipe would stall yt-dlp).
+        let err_task = tauri::async_runtime::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut buf = String::new();
+            let _ = BufReader::new(stderr).read_to_string(&mut buf).await;
+            buf
+        });
         let mut lines = BufReader::new(stdout).lines();
         let mut final_path: Option<String> = None;
         let mut destination: Option<String> = None;
@@ -574,11 +583,10 @@ pub async fn enqueue_youtube_download<R: tauri::Runtime>(
             if let Some(dest) = line.strip_prefix("[download] Destination:") {
                 destination = Some(dest.trim().to_string());
             }
-            if let Some((pct, total)) = crate::ytdlp::parse_progress(&line) {
-                let bytes = total.map(|t| ((pct / 100.0) * t as f64) as u64).unwrap_or(0);
+            if let Some((bytes, total)) = crate::ytdlp::parse_progress(&line) {
                 let _ = app2.emit(
                     "download://progress",
-                    json!({ "id": run_id, "file_unique_id": run_url, "bytes": bytes, "total": total.unwrap_or(0) }),
+                    json!({ "id": run_id, "file_unique_id": run_url, "bytes": bytes, "total": total }),
                 );
             }
         }
@@ -593,8 +601,14 @@ pub async fn enqueue_youtube_download<R: tauri::Runtime>(
             return;
         };
         let status = child.wait().await.map_err(|e| e.to_string());
+        let err_text = err_task.await.unwrap_or_default();
         let outcome = match status {
-            Ok(st) => crate::ytdlp::download_outcome(st.success(), final_path.or(destination), false),
+            Ok(st) => crate::ytdlp::download_outcome(
+                st.success(),
+                final_path.or(destination),
+                false,
+                crate::ytdlp::last_error_line(&err_text),
+            ),
             Err(e) => Err(e),
         };
         match outcome {

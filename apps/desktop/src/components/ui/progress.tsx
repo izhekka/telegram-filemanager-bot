@@ -54,6 +54,7 @@ function ProgressIndicator({
       className={cn(
         "h-full w-full bg-primary transition-all",
         variant === "success" && "bg-success",
+        "data-[indeterminate]:progress-striped",
         className
       )}
       {...props}

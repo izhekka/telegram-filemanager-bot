@@ -76,7 +76,7 @@ export default function FileTable({
               </span>
             </TableCell>
             <TableCell className="px-2 py-1 text-right">
-              {formatBytes(r.row.file_size)}
+              {r.row.media_type === "link" ? "-" : formatBytes(r.row.file_size)}
             </TableCell>
             <TableCell className="px-2 py-1">
               {formatDate(r.row.message_date)}

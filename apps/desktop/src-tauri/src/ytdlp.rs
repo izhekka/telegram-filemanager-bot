@@ -18,6 +18,23 @@ pub const ASSET_NAME: &str = "yt-dlp_macos";
 #[cfg(not(windows))]
 pub const ASSET_SHA256: &str = "4cc85940e10e5d7f8705d1461dba87fda6d9f703fc3ea3de978349c4492c1417";
 
+/// Pinned ffmpeg (eugeneware/ffmpeg-static b6.1.1, raw binaries). yt-dlp needs
+/// it to merge YouTube's separate video + audio streams into one file.
+/// Upgrade = bump the tag + the hash (`shasum -a 256` the release asset).
+const FFMPEG_TAG: &str = "b6.1.1";
+#[cfg(windows)]
+const FFMPEG_ASSET: &str = "ffmpeg-win32-x64";
+#[cfg(windows)]
+const FFMPEG_SHA256: &str = "04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00";
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const FFMPEG_ASSET: &str = "ffmpeg-darwin-arm64";
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const FFMPEG_SHA256: &str = "a90e3db6a3fd35f6074b013f948b1aa45b31c6375489d39e572bea3f18336584";
+#[cfg(all(not(windows), not(target_arch = "aarch64")))]
+const FFMPEG_ASSET: &str = "ffmpeg-darwin-x64";
+#[cfg(all(not(windows), not(target_arch = "aarch64")))]
+const FFMPEG_SHA256: &str = "ebdddc936f61e14049a2d4b549a412b8a40deeff6540e58a9f2a2da9e6b18894";
+
 /// Where the managed binary lives: `<app_data>/bin/yt-dlp[.exe]`.
 pub fn bin_path(app_data: &Path) -> PathBuf {
     let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
@@ -34,53 +51,71 @@ pub fn verify_sha256(path: &Path, expected_hex: &str) -> bool {
     hex == expected_hex
 }
 
-/// The pinned release asset URL.
-fn asset_url() -> String {
-    format!("https://github.com/yt-dlp/yt-dlp/releases/download/{YTDLP_VERSION}/{ASSET_NAME}")
+/// `<app_data>/bin/ffmpeg[.exe]`.
+pub fn ffmpeg_path(app_data: &Path) -> PathBuf {
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    app_data.join("bin").join(name)
 }
 
-/// The managed binary, downloading + verifying it if missing or stale.
+/// The managed yt-dlp, downloading + verifying it if missing or stale.
 pub async fn ensure_binary(app_data: &Path) -> Result<PathBuf, String> {
-    let target = bin_path(app_data);
-    if target.is_file() && verify_sha256(&target, ASSET_SHA256) {
+    let url = format!("https://github.com/yt-dlp/yt-dlp/releases/download/{YTDLP_VERSION}/{ASSET_NAME}");
+    ensure_pinned("yt-dlp", bin_path(app_data), &url, ASSET_SHA256).await
+}
+
+/// The managed ffmpeg, downloading + verifying it if missing or stale.
+pub async fn ensure_ffmpeg(app_data: &Path) -> Result<PathBuf, String> {
+    let url = format!("https://github.com/eugeneware/ffmpeg-static/releases/download/{FFMPEG_TAG}/{FFMPEG_ASSET}");
+    ensure_pinned("ffmpeg", ffmpeg_path(app_data), &url, FFMPEG_SHA256).await
+}
+
+/// Fetch `url` to `target` unless it is already there with the right hash.
+async fn ensure_pinned(
+    label: &str,
+    target: PathBuf,
+    url: &str,
+    sha256: &str,
+) -> Result<PathBuf, String> {
+    if target.is_file() && verify_sha256(&target, sha256) {
         return Ok(target);
     }
-    let bytes = reqwest::get(asset_url())
+    let bytes = reqwest::get(url)
         .await
-        .map_err(|e| format!("yt-dlp download: {e}"))?
+        .map_err(|e| format!("{label} download: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("yt-dlp download: {e}"))?
+        .map_err(|e| format!("{label} download: {e}"))?
         .bytes()
         .await
-        .map_err(|e| format!("yt-dlp download: {e}"))?
+        .map_err(|e| format!("{label} download: {e}"))?
         .to_vec();
     let hex: String = {
         use sha2::{Digest, Sha256};
         Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect()
     };
-    if hex != ASSET_SHA256 {
+    if hex != sha256 {
         return Err(format!(
-            "yt-dlp download failed hash check (got {hex}, want {ASSET_SHA256})"
+            "{label} download failed hash check (got {hex}, want {sha256})"
         ));
     }
     std::fs::create_dir_all(target.parent().expect("bin parent"))
-        .map_err(|e| format!("yt-dlp dir: {e}"))?;
+        .map_err(|e| format!("{label} dir: {e}"))?;
     let tmp = target.with_extension("part");
-    std::fs::write(&tmp, &bytes).map_err(|e| format!("yt-dlp write: {e}"))?;
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("{label} write: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("yt-dlp chmod: {e}"))?;
+            .map_err(|e| format!("{label} chmod: {e}"))?;
     }
-    std::fs::rename(&tmp, &target).map_err(|e| format!("yt-dlp rename: {e}"))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("{label} rename: {e}"))?;
     Ok(target)
 }
 
-/// argv (after the program path) for one video download: no playlists, no
-/// post-processing (no ffmpeg → best pre-merged format), newline progress,
-/// final path printed at the end.
-pub fn download_args(url: &str, dir: &Path) -> Vec<String> {
+const PROGRESS_TEMPLATE: &str = "download:[ytp] %(progress.downloaded_bytes|0)s %(progress.total_bytes|0)s %(progress.total_bytes_estimate|0)s";
+
+/// argv (after the program path) for one video download: no playlists,
+/// newline progress, final path printed at the end.
+pub fn download_args(url: &str, dir: &Path, ffmpeg: &Path) -> Vec<String> {
     vec![
         "--newline".into(),
         "--no-playlist".into(),
@@ -89,52 +124,45 @@ pub fn download_args(url: &str, dir: &Path) -> Vec<String> {
         dir.to_string_lossy().into_owned(),
         "--print".into(),
         "after_move:filepath".into(),
+        // Merge video + audio into one mp4 with the managed ffmpeg; prefer
+        // h264/aac so the file plays everywhere.
+        "--ffmpeg-location".into(),
+        ffmpeg.to_string_lossy().into_owned(),
+        "-S".into(),
+        "vcodec:h264,res,acodec:m4a".into(),
+        "--merge-output-format".into(),
+        "mp4".into(),
+        // File name = the video title (default adds " [id]").
+        "-o".into(),
+        "%(title)s.%(ext)s".into(),
+        // --print implies quiet; --progress + a template bring back exact
+        // numbers: downloaded, total, estimated total (0 when unknown).
+        "--progress".into(),
+        "--progress-template".into(),
+        PROGRESS_TEMPLATE.into(),
         url.into(),
     ]
 }
 
-/// Progress from a `--newline` stdout line: `(percent, total_bytes?)`.
-/// `None` for unrelated lines.
-pub fn parse_progress(line: &str) -> Option<(f64, Option<u64>)> {
-    if !line.starts_with("[download]") {
-        return None;
-    }
-    let mut pct: Option<f64> = None;
-    let mut total: Option<u64> = None;
-    for token in line.split_whitespace() {
-        if let Some(raw) = token.strip_suffix('%') {
-            if let Ok(v) = raw.trim_start_matches('~').parse::<f64>() {
-                pct = Some(v);
-            }
-        } else if let Some(rest) = token.strip_prefix("of") {
-            total = total.or_else(|| parse_size(rest));
-        } else if token.contains("iB") {
-            // Bare size token ("~10.50MiB"); rates end in "/s" and fail
-            // parse_size's iB-suffix check.
-            total = total.or_else(|| parse_size(token));
-        }
-    }
-    let pct = pct?;
-    Some((pct, total))
+/// The last `ERROR:` line of yt-dlp's stderr, without the prefix.
+pub fn last_error_line(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("ERROR:"))
+        .map(|m| m.trim().to_string())
 }
 
-/// `10.50MiB` → bytes (yt-dlp sizes are binary units), `None` otherwise.
-fn parse_size(token: &str) -> Option<u64> {
-    let token = token.trim_start_matches('~');
-    let idx = token.find(|c: char| c.is_ascii_alphabetic())?;
-    if !token.contains("iB") {
-        return None;
-    }
-    let (num, unit) = token.split_at(idx);
-    let v: f64 = num.parse().ok()?;
-    let mult = match unit.trim_end_matches("iB") {
-        "K" => 1024.0,
-        "M" => 1048576.0,
-        "G" => 1073741824.0,
-        "T" => 1099511627776.0,
-        _ => return None,
-    };
-    Some((v * mult) as u64)
+/// Progress from a `[ytp] <downloaded> <total> <estimate>` line:
+/// `(downloaded, total)`, total 0 when yt-dlp knows neither size.
+/// `None` for unrelated lines.
+pub fn parse_progress(line: &str) -> Option<(u64, u64)> {
+    let mut it = line.strip_prefix("[ytp]")?.split_whitespace();
+    let num = |t: Option<&str>| t.and_then(|t| t.parse::<f64>().ok()).map(|v| v as u64);
+    let downloaded = num(it.next())?;
+    let total = num(it.next()).unwrap_or(0);
+    let estimate = num(it.next()).unwrap_or(0);
+    Some((downloaded, if total > 0 { total } else { estimate }))
 }
 
 /// Terminal state of one yt-dlp run → the event to emit:
@@ -145,12 +173,13 @@ pub fn download_outcome(
     exit_ok: bool,
     path: Option<String>,
     cancelled: bool,
+    error: Option<String>,
 ) -> Result<String, String> {
     if cancelled {
         return Err("cancelled".into());
     }
     if !exit_ok {
-        return Err("yt-dlp exited with a failure".into());
+        return Err(error.unwrap_or_else(|| "yt-dlp exited with a failure".into()));
     }
     path.ok_or_else(|| "yt-dlp finished without a file path".into())
 }
@@ -180,6 +209,12 @@ mod tests {
     }
 
     #[test]
+    fn ffmpeg_path_is_next_to_ytdlp() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(ffmpeg_path(tmp.path()).parent(), bin_path(tmp.path()).parent());
+    }
+
+    #[test]
     fn bin_path_uses_platform_suffix() {
         let tmp = tempfile::tempdir().unwrap();
         let p = bin_path(tmp.path());
@@ -189,7 +224,7 @@ mod tests {
 
     #[test]
     fn download_args_build_the_pinned_command() {
-        let args = download_args("https://youtu.be/abc", Path::new("/tmp/dl"));
+        let args = download_args("https://youtu.be/abc", Path::new("/tmp/dl"), Path::new("/b/ffmpeg"));
         assert_eq!(
             args,
             vec![
@@ -200,42 +235,65 @@ mod tests {
                 "/tmp/dl".to_string(),
                 "--print".to_string(),
                 "after_move:filepath".to_string(),
+                "--ffmpeg-location".to_string(),
+                "/b/ffmpeg".to_string(),
+                "-S".to_string(),
+                "vcodec:h264,res,acodec:m4a".to_string(),
+                "--merge-output-format".to_string(),
+                "mp4".to_string(),
+                "-o".to_string(),
+                "%(title)s.%(ext)s".to_string(),
+                "--progress".to_string(),
+                "--progress-template".to_string(),
+                PROGRESS_TEMPLATE.to_string(),
                 "https://youtu.be/abc".to_string(),
             ]
         );
     }
 
     #[test]
+    fn last_error_line_picks_the_last_error() {
+        let err = "WARNING: x\nERROR: first\nERROR: [youtube] id: Sign in to confirm\n";
+        assert_eq!(last_error_line(err).as_deref(), Some("[youtube] id: Sign in to confirm"));
+        assert_eq!(last_error_line("WARNING: only"), None);
+    }
+
+    #[test]
     fn download_outcome_table() {
         // Cancelled wins over everything.
         assert_eq!(
-            download_outcome(false, Some("/a.mp4".into()), true),
+            download_outcome(false, Some("/a.mp4".into()), true, None),
             Err("cancelled".into())
         );
         // Nonzero exit is a failure even with a destination line.
-        assert!(download_outcome(false, Some("/a.mp4".into()), false)
+        assert!(download_outcome(false, Some("/a.mp4".into()), false, None)
             .unwrap_err()
             .contains("failure"));
+        // The yt-dlp error text replaces the generic failure message.
+        assert_eq!(
+            download_outcome(false, None, false, Some("boom".into())),
+            Err("boom".into())
+        );
         // Success with a path is done.
         assert_eq!(
-            download_outcome(true, Some("/a.mp4".into()), false),
+            download_outcome(true, Some("/a.mp4".into()), false, None),
             Ok("/a.mp4".into())
         );
         // Success with no path printed is a failure, not a phantom done.
-        assert!(download_outcome(true, None, false)
+        assert!(download_outcome(true, None, false, None)
             .unwrap_err()
             .contains("without a file path"));
     }
 
     #[test]
-    fn parse_progress_reads_percent_and_total() {
-        let (pct, total) =
-            parse_progress("[download]  42.3% of ~10.50MiB at 1.20MiB/s ETA 00:05").unwrap();
-        assert!((pct - 42.3).abs() < 1e-9);
-        assert_eq!(total, Some((10.50 * 1048576.0) as u64));
-        let (pct, total) = parse_progress("[download] 100% of 1.00MiB").unwrap();
-        assert!((pct - 100.0).abs() < 1e-9);
-        assert_eq!(total, Some(1_048_576));
+    fn parse_progress_reads_downloaded_and_total() {
+        assert_eq!(parse_progress("[ytp] 512 2048 0"), Some((512, 2048)));
+        // Falls back to the estimate when the exact total is unknown.
+        assert_eq!(parse_progress("[ytp] 512 0 4096"), Some((512, 4096)));
+        // Neither known → total 0 (the UI shows an indeterminate bar).
+        assert_eq!(parse_progress("[ytp] 512 0 0"), Some((512, 0)));
+        // yt-dlp may print floats for estimates.
+        assert_eq!(parse_progress("[ytp] 512 0 4096.5"), Some((512, 4096)));
         assert_eq!(parse_progress("[download] Destination: /tmp/x.mp4"), None);
         assert_eq!(parse_progress("generic line"), None);
     }

@@ -116,8 +116,24 @@
     --dot-video-note: oklch(0.75 0.183 55.934);     /* == orange-400 */
     --dot-animation: oklch(0.718 0.202 349.761);    /* == pink-400 */
     --dot-sticker: oklch(0.852 0.199 91.936);       /* == yellow-400 */
-    --dot-link: oklch(0.779 0.128 181.9);           /* == teal-400 */
+    --dot-link: oklch(0.45 0.15 265);               /* navy, lifted so it reads on the dark card */
     --dot-other: oklch(0.708 0 0);                  /* == neutral-400 */
+}
+
+/* Indeterminate progress: animated diagonal stripes (unknown total size). */
+@keyframes progress-stripes {
+  to {
+    background-position: 1rem 0;
+  }
+}
+@utility progress-striped {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--success) 0 0.5rem,
+    color-mix(in oklab, var(--success) 45%, transparent) 0.5rem 1rem
+  );
+  background-size: 1rem 1rem;
+  animation: progress-stripes 0.6s linear infinite;
 }
 
 @layer base {

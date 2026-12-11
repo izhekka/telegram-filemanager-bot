@@ -195,3 +195,17 @@ test("YouTube link row shows both Open and Download", async () => {
   await user.click(screen.getByTitle("Open"));
   expect(onOpenLink.mock.calls[0][0].file_unique_id).toBe("lnk-yt");
 });
+
+test("link rows show a hyphen as size", () => {
+  render(
+    <FileTable
+      rows={[makeRow({ media_type: "link", file_name: "https://example.com", file_size: null })]}
+      onDownload={vi.fn()}
+      selectedUniqueId={null}
+      onSelect={vi.fn()}
+    />,
+  );
+  const row = screen.getByText("https://example.com").closest("tr")!;
+  expect(row).toHaveTextContent("-");
+  expect(row).not.toHaveTextContent("0 B");
+});
