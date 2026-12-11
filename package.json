@@ -5,8 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "set-webhook": "tsx scripts/set-webhook.ts",
-    "new-api-key": "tsx scripts/new-api-key.ts"
+    "set-webhook": "tsx scripts/set-webhook.ts"
   },
   "devDependencies": {
     "tsx": "^4.19.0",

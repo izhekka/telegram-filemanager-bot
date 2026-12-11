@@ -71,11 +71,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             crate::commands::list_servers,
-            crate::commands::add_server,
-            crate::commands::update_server,
+            crate::commands::connect_chat,
             crate::commands::delete_server,
             crate::commands::get_settings_view,
-            crate::commands::test_connection,
             crate::commands::fetch_chats,
             crate::commands::probe_servers,
             crate::commands::load_catalog,

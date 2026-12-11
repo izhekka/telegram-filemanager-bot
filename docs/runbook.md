@@ -9,10 +9,12 @@ Distribution, first launch, and secret rotation for the Tauri desktop app
 - Build per platform: `pnpm --filter desktop tauri build`
   - macOS bundle: `apps/desktop/src-tauri/target/release/bundle/` (`.app` / `.dmg`)
   - Windows: build on a Windows machine with the same command (`.exe`/`.msi`).
-- Share the `.dmg` / `.exe` **and** the `DESKTOP_API_KEY` **via the team
-  password manager only** — never chat, never email, never the repo. The API
-  key is a full credential: it unlocks `/api/files` and `/api/config` (which
-  serves the Telegram bot credentials per launch).
+- Share the `.dmg` / `.exe` and the server URL. Access is per chat: a group
+  admin sends `/login` in the group, the bot posts a code (valid 2 minutes),
+  and the member enters the server URL and the code in **Connect chat**. The
+  app then stores a chat access token locally. A token unlocks that chat's
+  `/api/files` + `/api/chats` and `/api/config` (which serves the Telegram bot
+  credentials per launch), so treat it as a credential.
 - The app binary contains no secrets. Telegram credentials are fetched at
   runtime from `GET /api/config` and never persisted (only the grammers
   session file, which behaves as the bot credential).
@@ -39,8 +41,9 @@ warns on unsigned binaries once:
 A departing member's copy can act as the bot (read group media) until rotation.
 Revoke in Vercel env settings:
 
-1. Rotate `DESKTOP_API_KEY` (new random ≥32-byte value) → old installs fail
-   closed at `/api/files` and `/api/config`.
+1. A group admin sends `/logout` in the group → every token of that chat is
+   deleted; old installs fail closed with 401 until they reconnect. Members who
+   stay run `/login` again.
 2. Rotate `TELEGRAM_BOT_TOKEN` via BotFather (`/revoke`) → kills **all** MTProto
    authorizations of the bot, including the old session file. Deploy the new
    token in Vercel env vars; every legitimate install silently re-auths on next
@@ -50,10 +53,10 @@ Revoke in Vercel env settings:
 
 ## (e) Lost laptop
 
-Same as (d): rotate `DESKTOP_API_KEY` + `TELEGRAM_BOT_TOKEN` in Vercel. The
+Same as (d): `/logout` in each group + rotate `TELEGRAM_BOT_TOKEN` in Vercel. The
 stale grammers session dies with the rotated token; the local
 `settings.json`/`state.sqlite` on the lost laptop contain nothing usable after
-rotation (the bearer key no longer passes). File bytes on that machine were
+rotation (the token no longer passes). File bytes on that machine were
 only the files that member had already downloaded.
 
 ---
@@ -114,7 +117,7 @@ file_unique_id)` exists (Database → Tables → media_files → indexes); the
 
 ## 2. Deploy to Vercel
 
-Import the repo; set **Root Directory = `apps/server`**; add the eight env
+Import the repo; set **Root Directory = `apps/server`**; add the six env
 vars (names from `apps/server/.env.example`):
 
 | Var | Value source |
@@ -122,8 +125,6 @@ vars (names from `apps/server/.env.example`):
 | `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
 | `SUPABASE_SECRET_KEY` | Supabase → Project Settings → API Keys → create a **Secret API key** (`sb_secret_…`) (**server-only, never client/git/chat**) |
 | `TELEGRAM_WEBHOOK_SECRET` | random ≥32 chars — you generate it; also needed in step 3 |
-| `TEAM_CHAT_IDS` | the test group's chat id (negative, e.g. `-100…`); comma-separate for several chats; unset = ingest nothing |
-| `DESKTOP_API_KEY` | `pnpm new-api-key` output |
 | `TELEGRAM_API_ID` | my.telegram.org → API development tools |
 | `TELEGRAM_API_HASH` | my.telegram.org → API development tools |
 | `TELEGRAM_BOT_TOKEN` | BotFather `/token` |
@@ -131,13 +132,18 @@ vars (names from `apps/server/.env.example`):
 Verify: `https://<app>.vercel.app/api/files` without auth → `401` with the
 `unauthorized` envelope.
 
+Also apply migration `apps/server/supabase/migrations/0004_chat_login.sql`
+(SQL editor). Recommended: a Vercel Firewall rate-limit rule on `/api/login`
+(e.g. 10 requests/min per IP) — the app has no guess limiter of its own.
+
 ## 3. Register the webhook (from the repo root)
 
 1. Create `.env` (copy root `.env.example`): `TELEGRAM_BOT_TOKEN`,
    `TELEGRAM_WEBHOOK_SECRET` (same value as Vercel), `PUBLIC_BASE_URL`
    (the `https://<app>.vercel.app` URL).
 2. `pnpm set-webhook --dry-run` → review the payload (`secret_token` shown as `***`).
-3. `pnpm set-webhook`.
+3. `pnpm set-webhook` (re-run after upgrading to chat login: it adds the
+   `my_chat_member` update, needed to delete a chat's data when the bot is removed).
 4. Verify: `curl https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo`.
    If you changed Group Privacy **after** adding the bot to the group,
    remove and re-add the bot first — privacy changes don't apply retroactively.
@@ -152,7 +158,8 @@ Supabase (`media_files`): 4 rows; photo has derived `photo_<uid>.jpg` /
 API smoke:
 
 ```bash
-curl -s -H "Authorization: Bearer $DESKTOP_API_KEY" \
+# TOKEN: run /login in the group, then POST the code to /api/login
+curl -s -H "Authorization: Bearer $TOKEN" \
   "https://<app>.vercel.app/api/files?limit=10&media_type=video"
 ```
 
@@ -162,8 +169,7 @@ curl -s -H "Authorization: Bearer $DESKTOP_API_KEY" \
 ## Troubleshooting
 
 - **No rows after posting media**: check `getWebhookInfo`
-  (`last_error_message`), then `TEAM_CHAT_IDS` — the group id must match
-  exactly (it's negative for supergroups). Unset/typo = fail closed, ingest
-  nothing.
+  (`last_error_message`). Only groups (negative chat ids) are stored; private
+  chats are ignored.
 - **401 on the webhook from Telegram**: `TELEGRAM_WEBHOOK_SECRET` differs
   between Vercel and the registered webhook — re-run step 3.

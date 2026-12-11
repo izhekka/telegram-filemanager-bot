@@ -72,6 +72,18 @@ pub struct ApiChatRow {
     pub name: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoginChat {
+    pub id: i64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoginResponse {
+    pub token: String,
+    pub chat: LoginChat,
+}
+
 pub struct ArchiveClient {
     base: String,
     bearer: String,
@@ -105,6 +117,27 @@ impl ArchiveClient {
             .http
             .get(&url)
             .header("authorization", format!("Bearer {}", self.bearer))
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        let status = res.status().as_u16();
+        let body = res
+            .text()
+            .await
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        if !(200..300).contains(&status) {
+            return Err(ApiError::from_status(status, &body));
+        }
+        serde_json::from_str(&body)
+            .map_err(|e| ApiError::Server(format!("bad JSON from server: {e}")))
+    }
+
+    /// Swap a login code for an access token (`POST /api/login`, no auth).
+    pub async fn login(&self, code: &str) -> Result<LoginResponse, ApiError> {
+        let res = self
+            .http
+            .post(format!("{}/api/login", self.base))
+            .json(&serde_json::json!({ "code": code }))
             .send()
             .await
             .map_err(|e| ApiError::Network(e.to_string()))?;
@@ -156,6 +189,7 @@ mod tests {
     use super::*;
     use axum::Router;
     use axum::routing::get as route_get;
+    use axum::routing::post as route_post;
 
     async fn spawn_server(routes: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -356,5 +390,42 @@ mod tests {
             client.list_chats().await,
             Err(ApiError::Unauthorized)
         ));
+    }
+
+    #[tokio::test]
+    async fn login_returns_token_and_chat() {
+        let routes = Router::new().route(
+            "/api/login",
+            route_post(|axum::Json(body): axum::Json<serde_json::Value>| async move {
+                assert_eq!(body["code"], "ABC-DEF");
+                axum::Json(serde_json::json!({
+                    "token": "tok", "chat": { "id": -1001, "title": "Team" }
+                }))
+            }),
+        );
+        let base = spawn_server(routes).await;
+        let client = ArchiveClient::new(&base, "").unwrap();
+        let res = client.login("ABC-DEF").await.unwrap();
+        assert_eq!(res.token, "tok");
+        assert_eq!(res.chat.id, -1001);
+        assert_eq!(res.chat.title, "Team");
+    }
+
+    #[tokio::test]
+    async fn login_with_a_bad_code_is_invalid_code() {
+        let routes = Router::new().route(
+            "/api/login",
+            route_post(|| async {
+                (
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    axum::Json(serde_json::json!({
+                        "error": { "code": "invalid_code", "message": "Invalid or expired code" }
+                    })),
+                )
+            }),
+        );
+        let base = spawn_server(routes).await;
+        let client = ArchiveClient::new(&base, "").unwrap();
+        assert!(matches!(client.login("AAA-AAA").await, Err(ApiError::InvalidCode)));
     }
 }

@@ -1,11 +1,12 @@
-import { verifyBearerToken } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { authenticate } from "@/lib/tokens";
 import { ChatsResponseSchema } from "@tgarchive/shared";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  if (!verifyBearerToken(req.headers.get("authorization"), process.env.DESKTOP_API_KEY ?? "")) {
+  const auth = await authenticate(req);
+  if (!auth) {
     return Response.json(
       { error: { code: "unauthorized", message: "Missing or invalid bearer token" } },
       { status: 401 },
@@ -15,6 +16,7 @@ export async function GET(req: Request): Promise<Response> {
   const { data, error } = await getSupabaseAdmin()
     .from("chats")
     .select("*")
+    .or(`and(id.eq.${auth.chatId},parent_id.eq.0),parent_id.eq.${auth.chatId}`)
     .order("parent_id", { ascending: true })
     .order("id", { ascending: true });
 

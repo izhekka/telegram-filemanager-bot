@@ -10,7 +10,7 @@ import FirstRunGate from "./components/FirstRunGate";
 import PaneResizer from "./components/PaneResizer";
 import PreviewPanel from "./components/PreviewPanel";
 import SearchBar from "./components/SearchBar";
-import ServerFormScreen from "./components/ServerFormScreen";
+import ConnectChatScreen from "./components/ConnectChatScreen";
 import SettingsScreen from "./components/SettingsScreen";
 import TopicSections from "./components/TopicSections";
 import { MEDIA_TYPES } from "@tgarchive/shared";
@@ -47,8 +47,7 @@ function Main() {
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [selectedChatId, setSelectedChatId] = useState<number | null>(null);
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const [formMode, setFormMode] = useState<null | "add" | "edit">(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [showConnect, setShowConnect] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // --- catalog state ---
@@ -303,21 +302,13 @@ function Main() {
     setSelectedRow(null);
   }, []);
 
-  const onEditServer = useCallback((id: string) => {
-    setEditingId(id);
-    setFormMode("edit");
-  }, []);
-
-  const onOpenAddServer = useCallback(() => {
-    setEditingId(null);
-    setFormMode("add");
-  }, []);
+  const onOpenAddServer = useCallback(() => setShowConnect(true), []);
 
   const onDeleteServer = useCallback(
     (id: string) => {
       void (async () => {
-        const yes = await ask("Remove this server from the list?", {
-          title: "Delete server",
+        const yes = await ask("Remove this chat from the list?", {
+          title: "Remove chat",
           kind: "warning",
         });
         if (!yes) return;
@@ -338,11 +329,10 @@ function Main() {
     [probe],
   );
 
-  // After add/edit: refresh the list, select the saved server, re-probe.
+  // After connect: refresh the list, select the saved server, re-probe.
   const onFormSaved = useCallback(
     (id: string) => {
-      setFormMode(null);
-      setEditingId(null);
+      setShowConnect(false);
       void listServers()
         .then((ss) => {
           setServers(ss);
@@ -413,28 +403,8 @@ function Main() {
     );
   }
 
-  if (formMode !== null) {
-    const editing =
-      formMode === "edit" && editingId !== null
-        ? servers.find((s) => s.id === editingId)
-        : undefined;
-    if (formMode === "edit" && !editing) {
-      // The edited server vanished (deleted elsewhere): back to the list.
-      setFormMode(null);
-      setEditingId(null);
-    } else {
-      return (
-        <ServerFormScreen
-          mode={formMode}
-          server={editing}
-          onSaved={onFormSaved}
-          onClose={() => {
-            setFormMode(null);
-            setEditingId(null);
-          }}
-        />
-      );
-    }
+  if (showConnect) {
+    return <ConnectChatScreen onSaved={onFormSaved} onClose={() => setShowConnect(false)} />;
   }
 
   return (
@@ -451,7 +421,6 @@ function Main() {
         expandedIds={expandedIds}
         onServerRowClick={onServerRowClick}
         onSelectChat={onSelectChat}
-        onEditServer={onEditServer}
         onDeleteServer={onDeleteServer}
         onOpenAddServer={onOpenAddServer}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -490,9 +459,6 @@ function Main() {
               )}
               {selectedServerId === null && !catalogError && (
                 <p className="text-muted-foreground">Select a chat on the left.</p>
-              )}
-              {selectedServerId !== null && !loading && !catalogError && rows.length === 0 && (
-                <p className="text-muted-foreground">No files in the catalog yet.</p>
               )}
               {sections === null ? (
                 <FileTable rows={sortedRows} {...tableProps} />

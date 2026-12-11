@@ -1,4 +1,6 @@
-import { verifyTelegramSecret, parseTeamChatIds } from "@/lib/auth";
+import { verifyTelegramSecret } from "@/lib/auth";
+import { extractBotRemoval, extractCommand } from "@/lib/bot-commands";
+import { handleCommand, purgeChat } from "@/lib/chat-login";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { extractChatStructure, extractLinks, extractMediaFile } from "@/lib/telegram";
 
@@ -22,12 +24,34 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ ok: true });
   }
 
-  const allowed = parseTeamChatIds(process.env.TEAM_CHAT_IDS);
+  // Bot removed from a group: drop everything stored for it.
+  const removedFrom = extractBotRemoval(update);
+  if (removedFrom !== null) {
+    try {
+      await purgeChat(removedFrom);
+    } catch (e) {
+      console.error("webhook: purge failed:", (e as Error).message);
+    }
+    return Response.json({ ok: true });
+  }
 
+  // /login, /logout. The message is still ingested below (it teaches the
+  // group title). A failure here must never fail the webhook.
+  const command = extractCommand(update);
+  if (command) {
+    try {
+      await handleCommand(command);
+    } catch (e) {
+      console.error("webhook: command failed:", (e as Error).message);
+    }
+  }
+
+  // Groups, supergroups and channels have negative Bot-API chat ids; private
+  // chats are positive and never archived.
   // Media row (if any) plus every link row, in one upsert under the widened
   // dedup key — sibling link rows of one message must all survive.
   const rows = [extractMediaFile(update), ...extractLinks(update)].filter(
-    (r): r is NonNullable<typeof r> => r !== null && allowed.has(r.chat_id),
+    (r): r is NonNullable<typeof r> => r !== null && r.chat_id < 0,
   );
   if (rows.length > 0) {
     const { error } = await getSupabaseAdmin()
@@ -39,9 +63,9 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
-  // Group/topic structure — same gate, same never-fail rule.
+  // Group/topic structure — same rule, same never-fail rule.
   for (const write of extractChatStructure(update)) {
-    if (!allowed.has(write.chat_id)) continue;
+    if (write.chat_id >= 0) continue;
     const { error } = await getSupabaseAdmin()
       .from("chats")
       .upsert(write.row, {

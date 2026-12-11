@@ -337,7 +337,7 @@ test("deselected types reach load_catalog as the types param; all-visible sends 
     }),
   );
   render(<App />);
-  await screen.findByText("No files in the catalog yet.");
+  await screen.findByRole("table");
   await vi.waitFor(() => {
     const calls = callsFor("srv-1");
     expect(calls.length).toBeGreaterThan(0);
@@ -351,7 +351,7 @@ test("deselected types reach load_catalog as the types param; all-visible sends 
   );
   mocked.loadCatalog.mockClear();
   render(<App />);
-  await screen.findByText("No files in the catalog yet.");
+  await screen.findByRole("table");
   await vi.waitFor(() => {
     const calls = callsFor("srv-1");
     expect(calls.length).toBeGreaterThan(0);
@@ -370,7 +370,7 @@ test("hiding the active filter's type resets the chip to All", async () => {
     }),
   );
   const first = render(<App />);
-  await screen.findByText("No files in the catalog yet.");
+  await screen.findByRole("table");
   // Sticker chip is visible; make it active.
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Sticker" }));
@@ -407,11 +407,11 @@ test("gutter settings button swaps to the settings screen; back returns to catal
   );
   mocked.loadCatalog.mockResolvedValue([]);
   render(<App />);
-  await screen.findByText("No files in the catalog yet.");
+  await screen.findByRole("table");
   await user.click(screen.getByTitle("Settings"));
   expect(screen.getByText("Content types")).toBeInTheDocument();
   await user.click(screen.getByTitle("Back"));
-  await screen.findByText("No files in the catalog yet.");
+  await screen.findByRole("table");
 });
 
 test("all types hidden shows an empty catalog without fetching", async () => {
@@ -425,7 +425,7 @@ test("all types hidden shows an empty catalog without fetching", async () => {
     }),
   );
   render(<App />);
-  await screen.findByText("No files in the catalog yet.");
+  await screen.findByRole("table");
   // The empty types list must never reach the server (it would 400).
   expect(mocked.loadCatalog).not.toHaveBeenCalled();
 });

@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => {
   return { upsert, from };
 });
 
+const chat = vi.hoisted(() => ({ handleCommand: vi.fn(), purgeChat: vi.fn() }));
+vi.mock("@/lib/chat-login", () => chat);
+
 vi.mock("@/lib/supabase", () => ({
   getSupabaseAdmin: () => ({ from: mocks.from }),
 }));
@@ -37,7 +40,8 @@ function post(update: unknown, secret: string | null = SECRET) {
 
 beforeEach(() => {
   vi.stubEnv("TELEGRAM_WEBHOOK_SECRET", SECRET);
-  vi.stubEnv("TEAM_CHAT_IDS", "-1001234567890");
+  chat.handleCommand.mockReset();
+  chat.purgeChat.mockReset();
   mocks.upsert.mockReset();
   mocks.upsert.mockResolvedValue({ error: null });
 });
@@ -65,9 +69,9 @@ test("non-media update: 200 ok, no DB call", async () => {
   expect(mocks.upsert).not.toHaveBeenCalled();
 });
 
-test("chat outside TEAM_CHAT_IDS allowlist: 200 ok, no DB call", async () => {
+test("private chat (positive id) is never ingested: 200 ok, no DB call", async () => {
   const stray = structuredClone(videoUpdate);
-  stray.message.chat.id = -999;
+  stray.message.chat.id = 555;
   const res = await post(stray);
   expect(res.status).toBe(200);
   expect(mocks.upsert).not.toHaveBeenCalled();
@@ -107,7 +111,6 @@ test("upsert error is logged, response still 200", async () => {
 });
 
 test("forum media: media_files row carries the thread id, chats get group + placeholder", async () => {
-  vi.stubEnv("TEAM_CHAT_IDS", "-1009876543210");
   const res = await post(topicMediaUpdate);
   expect(res.status).toBe(200);
   expect(mocks.from).toHaveBeenCalledTimes(3);
@@ -127,16 +130,15 @@ test("forum media: media_files row carries the thread id, chats get group + plac
   expect(topicOpts).toEqual({ onConflict: "id,parent_id", ignoreDuplicates: true });
 });
 
-test("forum media from a chat outside the gate: zero upserts of any kind", async () => {
+test("forum media from a private chat: zero upserts of any kind", async () => {
   const stray = structuredClone(topicMediaUpdate);
-  stray.message.chat.id = -999;
+  stray.message.chat.id = 555;
   const res = await post(stray);
   expect(res.status).toBe(200);
   expect(mocks.upsert).not.toHaveBeenCalled();
 });
 
-test("forum_topic_created in a gated chat: no media row, topic name recorded", async () => {
-  vi.stubEnv("TEAM_CHAT_IDS", "-1009876543210");
+test("forum_topic_created in a group: no media row, topic name recorded", async () => {
   const res = await post(topicCreatedUpdate);
   expect(res.status).toBe(200);
   expect(mocks.from).not.toHaveBeenCalledWith("media_files");
@@ -150,7 +152,6 @@ test("forum_topic_created in a gated chat: no media row, topic name recorded", a
 });
 
 test("chats upsert error is logged, response still 200", async () => {
-  vi.stubEnv("TEAM_CHAT_IDS", "-1009876543210");
   const upsert = mocks.upsert;
   upsert
     .mockResolvedValueOnce({ error: null }) // media row
@@ -185,9 +186,9 @@ test("webhook_stores_media_and_link_rows_together", async () => {
   expect(rows[1].file_name).toBe("https://youtu.be/abc123");
 });
 
-test("webhook_allowlist_gates_links", async () => {
+test("webhook_private_chat_links_not_stored", async () => {
   const stray = structuredClone(linkOnlyUpdate);
-  stray.message.chat.id = -999;
+  stray.message.chat.id = 555;
   const res = await post(stray);
   expect(res.status).toBe(200);
   expect(mocks.upsert).not.toHaveBeenCalled();
@@ -198,4 +199,52 @@ test("webhook_link_upsert_failure_never_fails", async () => {
   const res = await post(linkOnlyUpdate);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ ok: true });
+});
+
+test("every group is ingested without an allowlist", async () => {
+  const other = structuredClone(videoUpdate);
+  other.message.chat.id = -999;
+  await post(other);
+  expect(mocks.upsert).toHaveBeenCalled();
+});
+
+test("/login is handed to the command handler, and the message is still ingested", async () => {
+  await post({
+    update_id: 1,
+    message: {
+      message_id: 9,
+      date: 1700000000,
+      text: "/login",
+      chat: { id: -1001234567890, title: "Design Team", type: "supergroup" },
+      from: { id: 7, first_name: "A" },
+    },
+  });
+  expect(chat.handleCommand).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "login", chatId: -1001234567890, fromId: 7 }),
+  );
+  expect(mocks.upsert).toHaveBeenCalled(); // group title row is learned
+});
+
+test("bot removed from a group: chat purged, nothing ingested", async () => {
+  await post({
+    update_id: 2,
+    my_chat_member: { chat: { id: -1001234567890 }, new_chat_member: { status: "kicked" } },
+  });
+  expect(chat.purgeChat).toHaveBeenCalledWith(-1001234567890);
+  expect(mocks.upsert).not.toHaveBeenCalled();
+});
+
+test("a command handler failure never fails the webhook", async () => {
+  chat.handleCommand.mockRejectedValueOnce(new Error("boom"));
+  const res = await post({
+    update_id: 3,
+    message: {
+      message_id: 1,
+      date: 1,
+      text: "/login",
+      chat: { id: -1001234567890, title: "T" },
+      from: { id: 7 },
+    },
+  });
+  expect(res.status).toBe(200);
 });

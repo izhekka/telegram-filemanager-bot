@@ -70,25 +70,22 @@ test("probe_servers returns the fixed statuses", async () => {
   ]);
 });
 
-test("add/update/delete server flow works on the mock", async () => {
-  const { id } = (await invoke("add_server", {
+test("connect/delete chat flow works on the mock", async () => {
+  const id = (await invoke("connect_chat", {
     api_base_url: "https://gamma.local",
-    bearer_key: "k",
-  })) as { id: string };
+    code: "ABCDEF",
+  })) as string;
   expect(id).toBeTruthy();
 
-  await invoke("update_server", { id, api_base_url: "https://gamma2.local" });
-  await invoke("update_server", { id, api_base_url: "https://gamma2.local", bearer_key: "" }); // blank keeps old
-  let servers = (await invoke("list_servers")) as { id: string; api_base_url: string }[];
-  const updated = servers.find((s) => s.id === id);
-  expect(updated?.api_base_url).toBe("https://gamma2.local");
+  let servers = (await invoke("list_servers")) as { id: string; chat_title: string }[];
+  expect(servers.find((s) => s.id === id)?.chat_title).toBe("New chat");
 
-  // The added server probes green.
+  // The connected chat probes green.
   const probes = (await invoke("probe_servers")) as { id: string; ok: boolean }[];
   expect(probes.find((p) => p.id === id)?.ok).toBe(true);
 
   await invoke("delete_server", { id });
-  servers = (await invoke("list_servers")) as { id: string; api_base_url: string }[];
+  servers = (await invoke("list_servers")) as { id: string; chat_title: string }[];
   expect(servers.find((s) => s.id === id)).toBeUndefined();
 });
 

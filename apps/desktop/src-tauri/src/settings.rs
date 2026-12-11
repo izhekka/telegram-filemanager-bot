@@ -3,12 +3,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// One configured Media Archiver server. The bearer key never leaves Rust.
+/// One connected chat on a Media Archiver server. The token never leaves Rust.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerEntry {
     pub id: String,
     pub api_base_url: String,
+    /// Holds the chat access token (field name kept for settings.json compatibility).
     pub bearer_key: String,
+    #[serde(default)]
+    pub chat_id: Option<i64>,
+    #[serde(default)]
+    pub chat_title: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,6 +82,8 @@ pub fn load_settings(app_data: &Path) -> Result<Option<Settings>, SettingsError>
                     id: uuid::Uuid::new_v4().to_string(),
                     api_base_url: old.api_base_url,
                     bearer_key: old.bearer_key,
+                    chat_id: None,
+                    chat_title: None,
                 }],
             };
             save_settings(app_data, &s)?;
@@ -126,6 +133,8 @@ mod tests {
             id: uuid::Uuid::new_v4().to_string(),
             api_base_url: url.into(),
             bearer_key: key.into(),
+            chat_id: None,
+            chat_title: None,
         }
     }
 
@@ -212,5 +221,19 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(settings_path(&dir), "{oops").unwrap();
         assert!(matches!(load_settings(&dir), Err(SettingsError::Serde(_))));
+    }
+
+    #[test]
+    fn old_entries_without_chat_fields_still_load() {
+        let (_t, dir) = app_data();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            settings_path(&dir),
+            r#"{"servers":[{"id":"a","api_base_url":"https://x.example.com","bearer_key":"k"}]}"#,
+        )
+        .unwrap();
+        let s = load_settings(&dir).unwrap().unwrap();
+        assert_eq!(s.servers[0].chat_id, None);
+        assert_eq!(s.servers[0].chat_title, None);
     }
 }

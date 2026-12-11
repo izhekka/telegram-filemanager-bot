@@ -68,14 +68,15 @@ const MOCK_CATALOG: CatalogRow[] = SPECS.map((s, i) => ({
 // --- fake servers (two: one green, one red) -------------------------------
 
 interface MockServer {
+  chat_title: string;
   id: string;
   api_base_url: string;
   ok: boolean;
 }
 
 const servers: MockServer[] = [
-  { id: "srv-1", api_base_url: "https://alpha.local", ok: true },
-  { id: "srv-2", api_base_url: "https://beta.local", ok: false },
+  { id: "srv-1", api_base_url: "https://alpha.local", chat_title: "Design Team", ok: true },
+  { id: "srv-2", api_base_url: "https://beta.local", chat_title: "Dev Chat", ok: false },
 ];
 let nextServerNum = 3;
 
@@ -213,18 +214,12 @@ export function installMockRuntime(): void {
         }
         case "list_servers":
           return Promise.resolve(
-            servers.map(({ id, api_base_url }) => ({ id, api_base_url })),
+            servers.map(({ id, api_base_url, chat_title }) => ({ id, api_base_url, chat_title })),
           );
-        case "add_server": {
+        case "connect_chat": {
           const id = `srv-${nextServerNum++}`;
-          servers.push({ id, api_base_url: args.api_base_url, ok: true });
-          return Promise.resolve({ id });
-        }
-        case "update_server": {
-          const s = servers.find((x) => x.id === args.id);
-          if (!s) return Promise.reject(new Error("unknown server"));
-          if (args.api_base_url) s.api_base_url = args.api_base_url;
-          return Promise.resolve();
+          servers.push({ id, api_base_url: args.api_base_url, chat_title: "New chat", ok: true });
+          return Promise.resolve(id);
         }
         case "delete_server": {
           const i = servers.findIndex((x) => x.id === args.id);
@@ -285,7 +280,6 @@ export function installMockRuntime(): void {
           activeRuns.delete(args.id);
           return Promise.resolve();
         }
-        case "test_connection":
         case "pause_download":
         case "resume_download":
         case "reveal_in_folder":

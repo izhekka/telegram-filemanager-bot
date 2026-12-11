@@ -24,7 +24,6 @@ function renderSidebar(overrides: Record<string, unknown> = {}) {
     expandedIds: [] as string[],
     onServerRowClick: vi.fn(),
     onSelectChat: vi.fn(),
-    onEditServer: vi.fn(),
     onDeleteServer: vi.fn(),
     onOpenAddServer: vi.fn(),
     onOpenSettings: vi.fn(),
@@ -56,27 +55,25 @@ test("row click fires onServerRowClick with the server id", async () => {
   expect(props.onServerRowClick).toHaveBeenCalledWith("srv-a");
 });
 
-test("edit and delete buttons fire their callbacks", async () => {
+test("delete button fires its callback", async () => {
   const user = userEvent.setup();
   const props = renderSidebar();
-  await user.click(screen.getByRole("button", { name: /edit alpha/i }));
-  expect(props.onEditServer).toHaveBeenCalledWith("srv-a");
   await user.click(screen.getByRole("button", { name: /delete beta/i }));
   expect(props.onDeleteServer).toHaveBeenCalledWith("srv-b");
 });
 
-test("edit/delete clicks do not select the server", async () => {
+test("delete clicks do not select the server", async () => {
   const user = userEvent.setup();
   const props = renderSidebar();
-  await user.click(screen.getByRole("button", { name: /edit alpha/i }));
+  await user.click(screen.getByRole("button", { name: /delete alpha/i }));
   expect(props.onServerRowClick).not.toHaveBeenCalled();
 });
 
-test("Add server button fires onOpenAddServer", async () => {
+test("Connect chat button fires onOpenAddServer", async () => {
   const user = userEvent.setup();
   const props = renderSidebar();
-  expect(screen.getByRole("button", { name: "Add server" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Add server" }));
+  expect(screen.getByRole("button", { name: "Connect chat" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Connect chat" }));
   expect(props.onOpenAddServer).toHaveBeenCalledOnce();
 });
 
@@ -152,7 +149,6 @@ test("width animates and the slide clips content without squishing it", () => {
     expandedIds: [],
     onServerRowClick: vi.fn(),
     onSelectChat: vi.fn(),
-    onEditServer: vi.fn(),
     onDeleteServer: vi.fn(),
     onOpenAddServer: vi.fn(),
     onOpenSettings: vi.fn(),
@@ -167,10 +163,10 @@ test("width animates and the slide clips content without squishing it", () => {
   expect(aside.style.width).toBe("40px");
 });
 
-test("settings button sits below Add server and fires onOpenSettings", async () => {
+test("settings button sits below Connect chat and fires onOpenSettings", async () => {
   const user = userEvent.setup();
   const props = renderSidebar();
-  const addBtn = screen.getByTitle("Add server");
+  const addBtn = screen.getByTitle("Connect chat");
   const settingsBtn = screen.getByTitle("Settings");
   expect(settingsBtn).toBeInTheDocument();
   // Below = settings is a later sibling in the shared footer column.

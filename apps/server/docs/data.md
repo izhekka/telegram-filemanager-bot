@@ -100,6 +100,25 @@ id 1) never gets a fabricated name.
 |---|---|
 | `chats_parent_idx` (`parent_id`) | topics under a group |
 
+## Table `public.login_codes`
+
+| Column | Type | Notes |
+|---|---|---|
+| `code` | text PK | 6 chars, uppercase, no dash |
+| `chat_id` | bigint, unique | one live code per chat (a new `/login` replaces it) |
+| `expires_at` | timestamptz | 2 minutes after issue; a redeemed code is deleted |
+
+## Table `public.access_tokens`
+
+| Column | Type | Notes |
+|---|---|---|
+| `token_hash` | text PK | sha256 hex — the token itself is never stored |
+| `chat_id` | bigint, indexed | the chat the token can read |
+| `created_at` | timestamptz | default `now()` |
+
+Tokens never expire; `/logout` or removing the bot deletes them. **RLS: enabled,
+zero policies** on both tables (migration `0004_chat_login.sql`).
+
 ## Migration notes
 
 Sources (idempotent: `create table if not exists`, `create index if not

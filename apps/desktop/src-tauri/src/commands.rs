@@ -111,11 +111,12 @@ fn persist_servers(app: &AppHandle, servers: &[ServerEntry]) -> Result<(), Strin
     .map_err(|e| e.to_string())
 }
 
-/// Webview-safe server view: id + base URL, never the bearer key.
+/// Webview-safe view: id + base URL + chat title, never the token.
 #[derive(Serialize)]
 pub struct ServerView {
     pub id: String,
     pub api_base_url: String,
+    pub chat_title: Option<String>,
 }
 
 #[tauri::command]
@@ -126,66 +127,51 @@ pub fn list_servers(state: State<'_, AppState>) -> Result<Vec<ServerView>, Strin
         .map(|s| ServerView {
             id: s.id.clone(),
             api_base_url: s.api_base_url.clone(),
+            chat_title: s.chat_title.clone(),
         })
         .collect())
 }
 
+/// Connect a chat: swap the login code for a token and save it as a new entry.
+/// Connecting the same chat on the same server again replaces the old entry.
 // rename_all: the webview invokes with snake_case keys (src/lib/tauri.ts),
 // but Tauri 2's default arg matching is camelCase.
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_server(
+pub async fn connect_chat(
     app: AppHandle,
     state: State<'_, AppState>,
     api_base_url: String,
-    bearer_key: String,
+    code: String,
 ) -> Result<String, String> {
+    let client = ArchiveClient::new(&api_base_url, "").map_err(|e| e.to_string())?;
+    let res = client.login(&code).await.map_err(|e| e.to_string())?;
     let entry = ServerEntry {
         id: uuid::Uuid::new_v4().to_string(),
         api_base_url,
-        bearer_key,
+        bearer_key: res.token,
+        chat_id: Some(res.chat.id),
+        chat_title: Some(res.chat.title),
     };
     entry.validate().map_err(|e| e.to_string())?;
+
+    let norm = |u: &str| u.trim().trim_end_matches('/').to_string();
     let mut new_servers = state.settings.lock().unwrap().clone();
+    let replaced: Vec<String> = new_servers
+        .iter()
+        .filter(|s| {
+            norm(&s.api_base_url) == norm(&entry.api_base_url) && s.chat_id == entry.chat_id
+        })
+        .map(|s| s.id.clone())
+        .collect();
+    new_servers.retain(|s| !replaced.contains(&s.id));
     new_servers.push(entry.clone());
     persist_servers(&app, &new_servers)?;
     *state.settings.lock().unwrap() = new_servers;
-    Ok(entry.id)
-}
-
-// Async because a server change invalidates the MTProto engine (tokio Mutex).
-#[tauri::command(rename_all = "snake_case")]
-pub async fn update_server(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    api_base_url: String,
-    bearer_key: Option<String>,
-) -> Result<(), String> {
-    let mut new_servers = state.settings.lock().unwrap().clone();
-    let entry = new_servers
-        .iter_mut()
-        .find(|s| s.id == id)
-        .ok_or("unknown server")?;
-    let url_changed = entry.api_base_url.trim().trim_end_matches('/')
-        != api_base_url.trim().trim_end_matches('/');
-    entry.api_base_url = api_base_url;
-    // Blank/omitted key keeps the existing one (edit form leaves it empty).
-    if let Some(k) = bearer_key {
-        if !k.trim().is_empty() {
-            entry.bearer_key = k;
-        }
-    }
-    entry.validate().map_err(|e| e.to_string())?;
-    persist_servers(&app, &new_servers)?;
-    *state.settings.lock().unwrap() = new_servers;
-    // A changed deployment has different bot credentials: drop the cached
-    // engine (and, on a URL change, the stale session) so the next download
-    // re-keys fresh instead of failing with old auth.
-    state.engines.lock().await.remove(&id);
-    if url_changed {
+    for id in replaced {
+        state.engines.lock().await.remove(&id);
         remove_session_file(&app, &id);
     }
-    Ok(())
+    Ok(entry.id)
 }
 
 #[tauri::command]
@@ -208,16 +194,6 @@ pub fn get_settings_view(state: State<'_, AppState>) -> Result<serde_json::Value
     // Never echo the bearer key to the webview.
     let configured = !state.settings.lock().unwrap().is_empty();
     Ok(json!({ "configured": configured }))
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn test_connection(api_base_url: String, bearer_key: String) -> Result<(), String> {
-    let client = ArchiveClient::new(&api_base_url, &bearer_key).map_err(|e| e.to_string())?;
-    client
-        .get_config()
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }
 
 /// After the connect awaits, the settings entry may have changed (an edit or
@@ -722,6 +698,8 @@ mod tests {
                 id: "srv-test".into(),
                 api_base_url: "http://127.0.0.1:1".into(), // dead port: fail fast
                 bearer_key: "k".into(),
+                chat_id: None,
+                chat_title: None,
             }]),
             db: std::sync::Arc::clone(&db),
             queue: Arc::new(Queue::new(
@@ -960,6 +938,8 @@ mod tests {
                 id: "srv-test".into(),
                 api_base_url: "http://127.0.0.1:1".into(),
                 bearer_key: "k".into(),
+                chat_id: None,
+                chat_title: None,
             }]),
             db: std::sync::Arc::clone(&db),
             queue: Arc::new(Queue::new(
@@ -1034,6 +1014,8 @@ mod tests {
                 id: "srv-shape".into(),
                 api_base_url: "https://shape.local".into(),
                 bearer_key: "SECRET-KEY-VALUE".into(),
+                chat_id: None,
+                chat_title: None,
             }]),
             db: std::sync::Arc::clone(&db),
             queue: Arc::new(Queue::new(

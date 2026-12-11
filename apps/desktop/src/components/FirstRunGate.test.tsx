@@ -28,23 +28,23 @@ test("configured → renders children", async () => {
   expect(await screen.findByText("MAIN")).toBeInTheDocument();
 });
 
-test("not configured → renders the add-server form instead of children", async () => {
+test("not configured → renders the Connect chat screen instead of children", async () => {
   mockedGet.mockResolvedValue({ configured: false });
   render(
     <FirstRunGate>
       <p>MAIN</p>
     </FirstRunGate>,
   );
-  expect(await screen.findByText(/Add server/)).toBeInTheDocument();
+  expect(await screen.findByText(/Connect chat/)).toBeInTheDocument();
   expect(screen.queryByText("MAIN")).toBeNull();
 });
 
-test("getSettingsView rejection → the add-server form", async () => {
+test("getSettingsView rejection → the Connect chat screen", async () => {
   mockedGet.mockRejectedValue("down");
   render(
     <FirstRunGate>
       <p>MAIN</p>
     </FirstRunGate>,
   );
-  expect(await screen.findByText(/Add server/)).toBeInTheDocument();
+  expect(await screen.findByText(/Connect chat/)).toBeInTheDocument();
 });

@@ -51,8 +51,10 @@ pub struct TgConfig {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
-    #[error("unauthorized: bad or missing API key")]
+    #[error("unauthorized: access token rejected — reconnect the chat")]
     Unauthorized,
+    #[error("invalid or expired login code")]
+    InvalidCode,
     #[error("invalid query: {0}")]
     InvalidQuery(String),
     #[error("server Telegram credentials are not configured")]
@@ -80,6 +82,7 @@ impl ApiError {
             .unwrap_or("")
             .to_string();
         match (status, code.as_deref()) {
+            (401, Some("invalid_code")) => ApiError::InvalidCode,
             (401, _) => ApiError::Unauthorized,
             (400, Some("invalid_query")) => ApiError::InvalidQuery(message),
             (500, Some("config_missing")) => ApiError::ConfigMissing,
@@ -101,5 +104,15 @@ mod tests {
         assert_eq!(with.message_thread_id, Some(42));
         let without: MediaFileRow = serde_json::from_str(&format!("{BASE}}}")).unwrap();
         assert_eq!(without.message_thread_id, None);
+    }
+
+    #[test]
+    fn invalid_code_is_distinct_from_plain_unauthorized() {
+        let body = r#"{"error":{"code":"invalid_code","message":"Invalid or expired code"}}"#;
+        assert!(matches!(ApiError::from_status(401, body), ApiError::InvalidCode));
+        assert!(matches!(
+            ApiError::from_status(401, r#"{"error":{"code":"unauthorized","message":"x"}}"#),
+            ApiError::Unauthorized
+        ));
     }
 }

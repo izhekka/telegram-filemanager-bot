@@ -2,10 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { CatalogRow } from "../catalog";
 
-/** Webview-safe server view: id + base URL, never the bearer key. */
+/** Webview-safe connection view: id + base URL + chat title, never the token. */
 export interface ServerInfo {
   id: string;
   api_base_url: string;
+  chat_title?: string | null;
 }
 
 /** Row of GET /api/chats (mirrors packages/shared ChatRowSchema). */
@@ -42,18 +43,9 @@ export const openFolderDialog = (): Promise<string | null> =>
 
 export const listServers = (): Promise<ServerInfo[]> => invoke("list_servers");
 
-export const addServer = (
-  api_base_url: string,
-  bearer_key: string,
-): Promise<{ id: string }> => invoke("add_server", { api_base_url, bearer_key });
-
-/** Blank/omitted key keeps the existing one (edit form). */
-export const updateServer = (
-  id: string,
-  api_base_url: string,
-  bearer_key?: string,
-): Promise<void> =>
-  invoke("update_server", { id, api_base_url, bearer_key: bearer_key ?? null });
+/** Swap the bot's /login code for an access token; returns the new connection id. */
+export const connectChat = (api_base_url: string, code: string): Promise<string> =>
+  invoke("connect_chat", { api_base_url, code });
 
 export const deleteServer = (id: string): Promise<void> => invoke("delete_server", { id });
 
@@ -69,9 +61,6 @@ export const probeServers = (): Promise<ProbeView[]> => invoke("probe_servers");
 
 export const getSettingsView = (): Promise<{ configured: boolean }> =>
   invoke("get_settings_view");
-
-export const testConnection = (api_base_url: string, bearer_key: string): Promise<void> =>
-  invoke("test_connection", { api_base_url, bearer_key });
 
 export const pauseDownload = (id: string): Promise<void> => invoke("pause_download", { id });
 export const resumeDownload = (id: string): Promise<void> => invoke("resume_download", { id });

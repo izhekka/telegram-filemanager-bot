@@ -1,10 +1,10 @@
-import { verifyBearerToken } from "@/lib/auth";
+import { authenticate } from "@/lib/tokens";
 import { ConfigResponseSchema } from "@tgarchive/shared";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  if (!verifyBearerToken(req.headers.get("authorization"), process.env.DESKTOP_API_KEY ?? "")) {
+  if (!(await authenticate(req))) {
     return Response.json(
       { error: { code: "unauthorized", message: "Missing or invalid bearer token" } },
       { status: 401 },

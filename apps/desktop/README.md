@@ -16,7 +16,7 @@ pnpm install
 pnpm --filter desktop tauri dev
 ```
 
-First run: the app opens on a Settings screen. Enter your deployed server's base URL and the `DESKTOP_API_KEY` (shared via the team password manager), press **Test connection**, then **Save** — the engine then connects to Telegram silently and the catalog appears.
+First run: the app opens on the **Connect chat** screen. A group admin sends `/login` in the Telegram group; the bot posts a code (`XXX-XXX`, valid 2 minutes). Enter your deployed server's base URL and the code, then press **Connect** — the app stores a per-chat access token, the engine connects to Telegram silently and the catalog appears.
 
 ## Useful commands (from the repo root)
 

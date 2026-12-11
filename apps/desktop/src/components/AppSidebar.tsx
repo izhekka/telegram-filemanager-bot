@@ -1,4 +1,4 @@
-import { Pencil, Plus, Settings, Trash2 } from "lucide-react";
+import { Plus, Settings, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ChatRow, ServerInfo } from "../lib/tauri";
 
@@ -21,7 +21,6 @@ interface Props {
    * its expansion (no separate chevron). */
   onServerRowClick: (id: string) => void;
   onSelectChat: (serverId: string, chatId: number) => void;
-  onEditServer: (id: string) => void;
   onDeleteServer: (id: string) => void;
   onOpenAddServer: () => void;
   onOpenSettings: () => void;
@@ -39,7 +38,7 @@ function hostOf(url: string): string {
 /**
  * Left navigation column (ZCode style): the lighter window background showing
  * through (no card, no border). A tree of servers — status dot, host, hover
- * edit/delete — with group names as children. Width slides on collapse and
+ * delete — with group names as children. Width slides on collapse and
  * follows the pane resizer; collapsed pins to the 40px icon rail.
  */
 export default function AppSidebar({
@@ -54,7 +53,6 @@ export default function AppSidebar({
   expandedIds,
   onServerRowClick,
   onSelectChat,
-  onEditServer,
   onDeleteServer,
   onOpenAddServer,
   onOpenSettings,
@@ -83,6 +81,7 @@ export default function AppSidebar({
           const statusWord =
             status === true ? "connected" : status === false ? "unreachable" : "checking…";
           const host = hostOf(s.api_base_url);
+          const label = s.chat_title ?? host;
           const chats = chatsByServer[s.id];
           const selected = selectedServerId === s.id;
           return (
@@ -105,22 +104,11 @@ export default function AppSidebar({
                   {!collapsed && (
                     // ZCode projects pattern: server (project) titles are dim,
                     // the group rows under them are brighter.
-                    <span className="truncate text-sm text-muted-foreground">{host}</span>
+                    <span className="truncate text-sm text-muted-foreground">{label}</span>
                   )}
                 </button>
                 {!collapsed && (
                   <span className="flex shrink-0 pr-1 opacity-0 group-hover:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      title={`Edit ${host}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onEditServer(s.id);
-                      }}
-                    >
-                      <Pencil className="size-3.5" />
-                    </Button>
                     <Button
                       variant="ghost"
                       size="xs"
@@ -180,11 +168,11 @@ export default function AppSidebar({
           variant="ghost"
           size="sm"
           className={collapsed ? "w-full justify-center px-0" : "w-full justify-start"}
-          title="Add server"
+          title="Connect chat"
           onClick={onOpenAddServer}
         >
           <Plus className="size-3.5 shrink-0" />
-          {!collapsed && <span className="truncate">Add server</span>}
+          {!collapsed && <span className="truncate">Connect chat</span>}
         </Button>
         <Button
           variant="ghost"

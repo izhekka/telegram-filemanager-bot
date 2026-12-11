@@ -22,6 +22,10 @@ vi.mock("@/lib/supabase", () => ({
   getSupabaseAdmin: () => ({ from: mocks.from }),
 }));
 
+const auth = vi.hoisted(() => ({ authenticate: vi.fn() }));
+vi.mock("@/lib/tokens", () => ({ authenticate: auth.authenticate }));
+const CHAT = -1001234567890;
+
 import { GET } from "./route";
 
 const KEY = "key123";
@@ -51,7 +55,9 @@ function get(query = "", auth: string | null = `Bearer ${KEY}`) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("DESKTOP_API_KEY", KEY);
+  auth.authenticate.mockImplementation(async (req: Request) =>
+    req.headers.get("authorization") ? { chatId: CHAT } : null,
+  );
   vi.clearAllMocks();
   mocks.state.result = { data: [], error: null, count: 0 };
 });
@@ -67,7 +73,7 @@ test("401 without bearer; zero supabase calls", async () => {
 });
 
 test("400 invalid_query for bad params", async () => {
-  for (const q of ["?media_type=bogus", "?limit=abc", "?offset=-1", "?chat_id=abc"]) {
+  for (const q of ["?media_type=bogus", "?limit=abc", "?offset=-1"]) {
     const res = await get(q);
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("invalid_query");
@@ -125,4 +131,10 @@ test("types absent leaves the query unchanged", async () => {
 test("types dedupes and trims", async () => {
   await get("?types= video, video ,link");
   expect(mocks.chain.in).toHaveBeenCalledWith("media_type", ["video", "link"]);
+});
+
+test("always filters to the token's chat, ignoring a chat_id query param", async () => {
+  await get("?chat_id=-999");
+  expect(mocks.chain.eq).toHaveBeenCalledWith("chat_id", CHAT);
+  expect(mocks.chain.eq).not.toHaveBeenCalledWith("chat_id", -999);
 });

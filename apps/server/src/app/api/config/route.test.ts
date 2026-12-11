@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, test, vi } from "vitest";
 
+const auth = vi.hoisted(() => ({ authenticate: vi.fn() }));
+vi.mock("@/lib/tokens", () => ({ authenticate: auth.authenticate }));
+const CHAT = -1001234567890;
+
 import { GET } from "./route";
 
 const KEY = "key123";
@@ -11,7 +15,9 @@ function get(auth: string | null = `Bearer ${KEY}`) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("DESKTOP_API_KEY", KEY);
+  auth.authenticate.mockImplementation(async (req: Request) =>
+    req.headers.get("authorization") ? { chatId: CHAT } : null,
+  );
 });
 
 afterEach(() => {

@@ -1,5 +1,5 @@
-import { verifyBearerToken } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { authenticate } from "@/lib/tokens";
 import { FilesResponseSchema, MEDIA_TYPES } from "@tgarchive/shared";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +23,8 @@ function intParam(params: URLSearchParams, name: string, fallback: number): numb
 }
 
 export async function GET(req: Request): Promise<Response> {
-  if (!verifyBearerToken(req.headers.get("authorization"), process.env.DESKTOP_API_KEY ?? "")) {
-    return unauthorized();
-  }
+  const auth = await authenticate(req);
+  if (!auth) return unauthorized();
 
   const params = new URL(req.url).searchParams;
 
@@ -50,13 +49,6 @@ export async function GET(req: Request): Promise<Response> {
     }
   }
 
-  const chatIdRaw = params.get("chat_id");
-  let chatId: number | undefined;
-  if (chatIdRaw !== null) {
-    if (!/^-?\d+$/.test(chatIdRaw)) return badRequest("chat_id must be an integer");
-    chatId = Number(chatIdRaw);
-  }
-
   const limit = intParam(params, "limit", 50);
   const offset = intParam(params, "offset", 0);
   if (limit === null || offset === null) {
@@ -73,7 +65,7 @@ export async function GET(req: Request): Promise<Response> {
   if (search) query = query.or(`file_name.ilike.%${search}%,caption.ilike.%${search}%`);
   if (mediaType) query = query.eq("media_type", mediaType);
   if (types) query = query.in("media_type", types);
-  if (chatId !== undefined) query = query.eq("chat_id", chatId);
+  query = query.eq("chat_id", auth.chatId); // the token's chat only
   query = query
     .order("message_date", { ascending: false })
     .order("message_id", { ascending: false })

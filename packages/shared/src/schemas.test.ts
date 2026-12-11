@@ -6,6 +6,8 @@ import {
   ChatRowInsertSchema,
   ChatsResponseSchema,
   ConfigResponseSchema,
+  LoginRequestSchema,
+  LoginResponseSchema,
 } from "./schemas";
 
 const row = {
@@ -97,4 +99,16 @@ test("ConfigResponseSchema includes webhook_secret", () => {
       webhook_secret: "s".repeat(32),
     }).success,
   ).toBe(true);
+});
+
+test("login request needs a non-empty code", () => {
+  expect(LoginRequestSchema.safeParse({ code: "ABC-DEF" }).success).toBe(true);
+  expect(LoginRequestSchema.safeParse({ code: "" }).success).toBe(false);
+  expect(LoginRequestSchema.safeParse({}).success).toBe(false);
+});
+
+test("login response carries token and chat", () => {
+  const ok = { token: "t", chat: { id: -1001, title: "Team" } };
+  expect(LoginResponseSchema.safeParse(ok).success).toBe(true);
+  expect(LoginResponseSchema.safeParse({ token: "t" }).success).toBe(false);
 });

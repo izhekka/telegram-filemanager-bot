@@ -95,3 +95,12 @@ export const ConfigResponseSchema = z.object({
 });
 
 export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
+
+export const LoginRequestSchema = z.object({ code: z.string().min(1).max(32) });
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const LoginResponseSchema = z.object({
+  token: z.string(),
+  chat: z.object({ id: z.number().int(), title: z.string() }),
+});
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;

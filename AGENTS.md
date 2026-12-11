@@ -49,7 +49,7 @@ packages/shared # @tgarchive/shared — zod 3 wire contract (server + desktop TS
 docs/runbook.md # deploy, env vars, webhook registration, secret rotation
 docs/sdlc.md + docs/ponytail.md  # process: workflow + working mode (single copies)
 docs/superpowers/{specs,plans}/  # design docs + implementation plans
-scripts/        # ops CLIs (set-webhook.ts, new-api-key.ts)
+scripts/        # ops CLIs (set-webhook.ts)
 ```
 
 ## Scripts
@@ -61,7 +61,6 @@ scripts/        # ops CLIs (set-webhook.ts, new-api-key.ts)
 | `pnpm --filter desktop dev` / `build` / `test` | desktop frontend only |
 | `pnpm --filter desktop tauri <cmd>` | Rust shell (e.g. `tauri dev`, `tauri build`) |
 | `pnpm set-webhook [--dry-run]` | register the Telegram webhook (`--dry-run` prints the payload, `secret_token` redacted, sends nothing) |
-| `pnpm new-api-key` | prints a fresh `DESKTOP_API_KEY` value |
 
 Secrets live only in env vars (Vercel for the server, root `.env` for the
 scripts) — never in the repo, chat, or logs.
@@ -72,7 +71,7 @@ scripts) — never in the repo, chat, or logs.
 |------|------|
 | [`apps/desktop/AGENTS.md`](apps/desktop/AGENTS.md) | **Any desktop work** — UI, Rust backend, download queue. |
 | [`apps/server/AGENTS.md`](apps/server/AGENTS.md) | **Any server work** — routes, auth, webhook, database. |
-| [`docs/runbook.md`](docs/runbook.md) | Deploy, the 8 server env vars, webhook registration, secret rotation, first-launch guides. |
+| [`docs/runbook.md`](docs/runbook.md) | Deploy, the 6 server env vars, webhook registration, secret rotation, first-launch guides. |
 | `docs/superpowers/specs/` / `docs/superpowers/plans/` | Where design docs and implementation plans live — one per task, committed on the task's branch. |
 
 ## Repo-wide rules

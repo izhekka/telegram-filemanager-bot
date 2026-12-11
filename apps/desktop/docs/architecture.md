@@ -32,8 +32,8 @@ Telegram Bot API ──webhook──▶ apps/server (Next.js API) ──▶ Supa
 ### React frontend (`src/`)
 
 Single window. `App.tsx` wraps `Main` in `FirstRunGate` (no server
-configured → only the add-server form renders). Main = `AppSidebar` (server
-tree: status dot, host, hover edit/delete, groups as children) /
+connected → only the Connect chat screen renders). Main = `AppSidebar` (one row
+per connected chat: status dot, chat title, hover delete, groups as children) /
 `FilterBar` (media filter, pane toggles) / `SearchBar` + `SortMenu` /
 `FileTable` / `DownloadsAside` → `DownloadsPanel`. The catalog refreshes on
 selection/search/filter change (debounced), on window focus, and every 60 s;
@@ -61,14 +61,17 @@ UI kit: shadcn/ui — rules in [ui.md](ui.md).
 ### Rust backend (`src-tauri/src/`)
 
 - **Settings** (`settings.rs`, `commands.rs`): `{servers: [{id,
-  api_base_url, bearer_key}]}` persisted to `settings.json` (0o600); the key
-  is the server's `DESKTOP_API_KEY`; never echoed back to the UI. The legacy
+  api_base_url, bearer_key, chat_id?, chat_title?}]}` persisted to
+  `settings.json` (0o600); one entry per connected chat, and `bearer_key`
+  holds that chat's access token; never echoed back to the UI. The legacy
   single-server file shape is migrated on load (wrapped into one entry,
-  rewritten in the new shape). Commands: `list_servers` / `add_server` /
-  `update_server` (blank key keeps the old one) / `delete_server` /
+  rewritten in the new shape); such old API-key entries get 401 and must be
+  reconnected. Commands: `list_servers` (id, URL, chat title) /
+  `connect_chat(api_base_url, code)` (`POST /api/login`, saves the token;
+  reconnecting the same chat replaces its entry) / `delete_server` /
   `get_settings_view` → `{configured}`.
 - **Server client** (`api.rs`): `reqwest` (10 s timeout) with
-  `Authorization: Bearer` — `GET /api/files?q&media_type&chat_id&limit&offset`
+  `Authorization: Bearer <chat token>` — `GET /api/files?q&media_type&limit&offset` (the server scopes it to the token's chat)
   for the catalog, `GET /api/chats` for the group/topic structure,
   `GET /api/config` for MTProto credentials (`api_id/api_hash/bot_token`).
   Every call is per-server: the commands take a `server_id` and resolve it
@@ -82,8 +85,8 @@ UI kit: shadcn/ui — rules in [ui.md](ui.md).
   fetch racing a download — after acquiring the guard the engines map is
   re-checked, so a session is never opened twice), then `/api/config` →
   per-server session file `session-<id>.sqlite` → bot
-  sign-in → cache. `update_server`/`delete_server` drop the cached engine
-  (and, on a URL change or delete, the session file) so the next download
+  sign-in → cache. `connect_chat` (replacing an entry) and `delete_server` drop the cached engine
+  and the session file so the next download
   re-keys fresh. There is **no** launch auto-connect and no manual
   `connect_engine`. Peer resolution from Bot-API chat ids via
   `PeerId::from_bot_api_dialog_id` (`resolver.rs`). The legacy unnamed
@@ -127,7 +130,7 @@ UI kit: shadcn/ui — rules in [ui.md](ui.md).
 ## Server (`apps/server`) — what the desktop depends on
 
 Next.js App Router, API-only. The desktop consumes three Bearer-protected
-(`DESKTOP_API_KEY`) endpoints — the full contract is in the Rust section
+(per-chat access token) endpoints plus `POST /api/login` — the full contract is in the Rust section
 above (`api.rs`):
 
 - `GET /api/files` — the catalog (search / filter / pagination).

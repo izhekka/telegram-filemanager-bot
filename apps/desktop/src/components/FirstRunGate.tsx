@@ -1,12 +1,12 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { getSettingsView } from "../lib/tauri";
-import ServerFormScreen from "./ServerFormScreen";
+import ConnectChatScreen from "./ConnectChatScreen";
 
 interface Props {
   children: ReactNode;
 }
 
-/** First-run gate: no server configured => only the add-server form renders. */
+/** First-run gate: no chat connected => only the Connect chat screen renders. */
 export default function FirstRunGate({ children }: Props) {
   const [configured, setConfigured] = useState<boolean | null>(null);
 
@@ -33,7 +33,7 @@ export default function FirstRunGate({ children }: Props) {
   }
   if (configured === false) {
     return (
-      <ServerFormScreen mode="add" onSaved={() => setConfigured(true)} />
+      <ConnectChatScreen onSaved={() => setConfigured(true)} />
     );
   }
   return <>{children}</>;

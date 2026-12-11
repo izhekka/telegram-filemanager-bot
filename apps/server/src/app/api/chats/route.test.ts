@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
   };
   const chain: Record<string, unknown> = {};
   chain.select = vi.fn(() => chain);
+  chain.or = vi.fn(() => chain);
   chain.order = vi.fn(() => chain);
   chain.then = (onOk: (v: unknown) => unknown, onErr: (e: unknown) => unknown) =>
     Promise.resolve(state.result).then(onOk, onErr);
@@ -17,6 +18,10 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/lib/supabase", () => ({
   getSupabaseAdmin: () => ({ from: mocks.from }),
 }));
+
+const auth = vi.hoisted(() => ({ authenticate: vi.fn() }));
+vi.mock("@/lib/tokens", () => ({ authenticate: auth.authenticate }));
+const CHAT = -1001234567890;
 
 import { GET } from "./route";
 
@@ -43,7 +48,9 @@ function get(auth: string | null = `Bearer ${KEY}`) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("DESKTOP_API_KEY", KEY);
+  auth.authenticate.mockImplementation(async (req: Request) =>
+    req.headers.get("authorization") ? { chatId: CHAT } : null,
+  );
   vi.clearAllMocks();
   mocks.state.result = { data: [], error: null };
 });
@@ -82,4 +89,11 @@ test("supabase error: 500 internal, Catalog unavailable", async () => {
     code: "internal",
     message: "Catalog unavailable",
   });
+});
+
+test("only the token's chat: group row and its topics", async () => {
+  await get();
+  expect(mocks.chain.or).toHaveBeenCalledWith(
+    `and(id.eq.${CHAT},parent_id.eq.0),parent_id.eq.${CHAT}`,
+  );
 });
