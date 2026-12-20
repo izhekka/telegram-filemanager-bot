@@ -19,7 +19,7 @@ trade-offs, get the owner to pick one.
 ## 2. Spec (design doc)
 
 Write the design doc to `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`
-and commit it on the branch: intent, why, goals / non-goals / anti-goals,
+(git-ignored — kept local, not committed): intent, why, goals / non-goals / anti-goals,
 constraints, approaches considered (and why the rejected ones lose), the
 decisions made (owner's and the agent's flagged calls), and what's left to
 the builder. Have a fresh reviewer (builder check) read it once; fold real

@@ -1,6 +1,7 @@
 {
   "name": "telegram-filemanager-bot",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@9",
   "scripts": {
     "build": "pnpm -r build",

@@ -2,7 +2,8 @@
 
 2026-12-10 — whole-project golden-pair migration per the
 `migrate-radix-to-base` skill; spec
-`docs/superpowers/specs/2026-12-10-radix-to-base-migration-design.md`.
+`docs/superpowers/specs/2026-12-10-radix-to-base-migration-design.md`
+(git-ignored, kept local).
 
 ## Dependency swap
 

@@ -48,7 +48,7 @@ apps/server     # Next.js 16 App Router, API-only, deployed to Vercel (Root
 packages/shared # @tgarchive/shared — zod 3 wire contract (server + desktop TS)
 docs/runbook.md # deploy, env vars, webhook registration, secret rotation
 docs/sdlc.md + docs/ponytail.md  # process: workflow + working mode (single copies)
-docs/superpowers/{specs,plans}/  # design docs + implementation plans
+docs/superpowers/  # design docs + implementation plans (git-ignored, local only)
 scripts/        # ops CLIs (set-webhook.ts)
 ```
 
@@ -72,7 +72,7 @@ scripts) — never in the repo, chat, or logs.
 | [`apps/desktop/AGENTS.md`](apps/desktop/AGENTS.md) | **Any desktop work** — UI, Rust backend, download queue. |
 | [`apps/server/AGENTS.md`](apps/server/AGENTS.md) | **Any server work** — routes, auth, webhook, database. |
 | [`docs/runbook.md`](docs/runbook.md) | Deploy, the 6 server env vars, webhook registration, secret rotation, first-launch guides. |
-| `docs/superpowers/specs/` / `docs/superpowers/plans/` | Where design docs and implementation plans live — one per task, committed on the task's branch. |
+| `docs/superpowers/` | Design docs and implementation plans — git-ignored, one per task, kept local (not in the public repo). |
 
 ## Repo-wide rules
 

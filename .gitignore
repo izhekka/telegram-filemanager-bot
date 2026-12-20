@@ -20,3 +20,6 @@ target/
 # Tooling / editor
 .superpowers/
 .codegraph/
+
+# Internal design docs (kept local, not public)
+docs/superpowers/
