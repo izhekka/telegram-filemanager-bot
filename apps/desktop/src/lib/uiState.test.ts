@@ -4,6 +4,8 @@ beforeEach(() => localStorage.clear());
 
 // Table-layout defaults (collapsed sections, widths, sort).
 const LAYOUT = { collapsedSections: [], columnWidths: {}, sort: null };
+// Right-pane defaults (gutter width; preview split height, null = 50/50).
+const PANE = { downloadsWidth: 320, previewHeight: null };
 
 test("round-trips the ui state", () => {
   const state: UiState = {
@@ -11,6 +13,8 @@ test("round-trips the ui state", () => {
     selectedChatId: -100111,
     expandedServerIds: ["srv-1", "srv-2"],
     sidebarWidth: 220,
+    downloadsWidth: 480,
+    previewHeight: 420,
     ...LAYOUT,
   };
   saveUiState(state);
@@ -23,6 +27,7 @@ test("missing key → defaults", () => {
     selectedChatId: null,
     expandedServerIds: [],
     sidebarWidth: 160,
+    ...PANE,
     ...LAYOUT,
   });
 });
@@ -34,6 +39,7 @@ test("corrupt JSON → defaults", () => {
     selectedChatId: null,
     expandedServerIds: [],
     sidebarWidth: 160,
+    ...PANE,
     ...LAYOUT,
   });
 });
@@ -49,6 +55,7 @@ test("dangling server ids are dropped on restore — and the chat with them", ()
     selectedChatId: -100111,
     expandedServerIds: ["gone", "srv-1"],
     sidebarWidth: 160,
+    ...PANE,
     ...LAYOUT,
   });
   expect(loadUiState(["srv-1"])).toEqual({
@@ -56,6 +63,7 @@ test("dangling server ids are dropped on restore — and the chat with them", ()
     selectedChatId: null,
     expandedServerIds: ["srv-1"],
     sidebarWidth: 160,
+    ...PANE,
     ...LAYOUT,
   });
 });
@@ -74,6 +82,7 @@ test("visibleTypes round-trips and invalid entries are dropped", () => {
     selectedChatId: null,
     expandedServerIds: [],
     sidebarWidth: 160,
+    ...PANE,
     ...LAYOUT,
     visibleTypes: ["photo", "link", "blob", 42 as unknown as string],
   });
@@ -90,6 +99,7 @@ test("visibleTypes empty array means hide everything", () => {
     selectedChatId: null,
     expandedServerIds: [],
     sidebarWidth: 160,
+    ...PANE,
     ...LAYOUT,
     visibleTypes: [],
   });
@@ -114,4 +124,14 @@ test("table layout round-trips; bad values fall back to defaults", () => {
     JSON.stringify({ sort: { key: "nope", dir: "asc" } }),
   );
   expect(loadUiState([]).sort).toBeNull();
+});
+
+test("downloadsWidth/previewHeight non-numeric → defaults", () => {
+  localStorage.setItem(
+    "tgarchive-ui-state-v1",
+    JSON.stringify({ downloadsWidth: "wide", previewHeight: "tall" }),
+  );
+  const s = loadUiState([]);
+  expect(s.downloadsWidth).toBe(320);
+  expect(s.previewHeight).toBeNull();
 });

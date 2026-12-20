@@ -83,7 +83,7 @@ export default function PreviewPanel({ serverId, selected }: Props) {
   const name = selected?.row.file_name ?? selected?.row.file_unique_id;
   const Icon = selected ? TYPE_ICONS[selected.row.media_type] : undefined;
   return (
-    <div className="flex flex-col items-center gap-1.5 p-3">
+    <div className="flex h-full flex-col items-center gap-1.5 p-3">
       {view.kind === "hint" && (
         <span className="text-muted-foreground text-xs">
           Select a file to preview
@@ -94,11 +94,16 @@ export default function PreviewPanel({ serverId, selected }: Props) {
       )}
       {view.kind === "thumb" && name && (
         <>
-          <img
-            src={view.url}
-            alt={name}
-            className="max-h-72 max-w-full rounded-md object-contain"
-          />
+          {/* Fills the preview island (spec request 5): the thumb scales
+              with the gutter/split up to its natural size, centered, so the
+              space left/right/top of it stays even. */}
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+            <img
+              src={view.url}
+              alt={name}
+              className="h-full w-full rounded-md object-contain"
+            />
+          </div>
           <span className="max-w-full truncate text-muted-foreground text-xs">
             {name}
           </span>
@@ -106,7 +111,11 @@ export default function PreviewPanel({ serverId, selected }: Props) {
       )}
       {view.kind === "icon" && name && (
         <>
-          {Icon && <Icon aria-hidden className="size-12 text-muted-foreground" />}
+          {/* Same layout as the thumb view: the icon centers in the flex-1
+              box, the name stays pinned at the island's bottom (owner AC). */}
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+            {Icon && <Icon aria-hidden className="size-12 text-muted-foreground" />}
+          </div>
           <span className="max-w-full truncate text-muted-foreground text-xs">
             {name}
           </span>

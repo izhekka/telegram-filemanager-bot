@@ -49,3 +49,38 @@ test("is focusable and arrow keys emit ±8 deltas with preventDefault", () => {
   expect(keyDown("x")).toBe(false);
   expect(onDelta).toHaveBeenCalledTimes(4);
 });
+
+test("horizontal mode emits Y deltas with horizontal separator semantics", () => {
+  const onDelta = vi.fn();
+  render(<PaneResizer orientation="horizontal" label="Resize split" onDelta={onDelta} />);
+  const handle = screen.getByRole("separator", { name: "Resize split" });
+  expect(handle).toHaveAttribute("aria-orientation", "horizontal");
+  fireEvent.pointerDown(handle, { clientY: 100, button: 0 });
+  fireEvent.pointerMove(window, { clientY: 115 });
+  expect(onDelta).toHaveBeenLastCalledWith(15);
+  fireEvent.pointerMove(window, { clientY: 92 });
+  expect(onDelta).toHaveBeenLastCalledWith(-23);
+  fireEvent.pointerUp(window);
+});
+
+test("horizontal mode arrow keys move the divider with the arrow (Up grows the top pane)", () => {
+  const onDelta = vi.fn();
+  render(<PaneResizer orientation="horizontal" onDelta={onDelta} />);
+  const handle = screen.getByRole("separator", { name: "Resize" });
+  const keyDown = (key: string) => {
+    const ev = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    handle.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  // Horizontal: Up = divider up (−, top pane grows), Down = divider down (+),
+  // matching the pointer (drag up = top pane grows) and the vertical handles'
+  // divider-follows-arrow convention.
+  expect(keyDown("ArrowUp")).toBe(true);
+  expect(onDelta).toHaveBeenLastCalledWith(-8);
+  expect(keyDown("ArrowDown")).toBe(true);
+  expect(onDelta).toHaveBeenLastCalledWith(8);
+  expect(keyDown("ArrowLeft")).toBe(true);
+  expect(onDelta).toHaveBeenLastCalledWith(-8);
+  expect(keyDown("ArrowRight")).toBe(true);
+  expect(onDelta).toHaveBeenLastCalledWith(8);
+});

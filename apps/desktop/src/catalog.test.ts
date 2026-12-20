@@ -5,8 +5,10 @@ import {
   mergeTopicNames,
   nextSort,
   sortRows,
+  visibleRows,
   type CatalogRow,
 } from "./catalog";
+import { makeRow } from "./testing/makeRow";
 
 function r(id: string, media_group_id: string | null, caption: string | null = null): CatalogRow {
   return {
@@ -106,4 +108,28 @@ test("mergeTopicNames: fetched wins, missing fetch keeps server names", () => {
   expect(m.get(8)).toBe("Server 8");
   expect(m.get(9)).toBe("Fetched 9");
   expect(mergeTopicNames(server).get(7)).toBe("Old");
+});
+
+test("visibleRows: render order across sections; collapsed sections are skipped", () => {
+  const gen = makeRow({ file_name: "gen.jpg", message_thread_id: null });
+  const t1a = makeRow({ file_name: "t1a.jpg", message_thread_id: 11 });
+  const t1b = makeRow({ file_name: "t1b.jpg", message_thread_id: 11 });
+  const t2a = makeRow({ file_name: "t2a.jpg", message_thread_id: 22 });
+  const rows = [t1a, t1b, t2a, gen];
+  const sections = groupByTopic(rows);
+  expect(sections).not.toBeNull();
+  // Render order: General first, then ascending thread ids.
+  expect(visibleRows(rows, sections, [], -100111).map((x) => x.row.file_name)).toEqual([
+    "gen.jpg",
+    "t1a.jpg",
+    "t1b.jpg",
+    "t2a.jpg",
+  ]);
+  // Closed sections contribute no rows (arrows must skip them).
+  const collapsed = ["-100111:general", "-100111:11"];
+  expect(visibleRows(rows, sections, collapsed, -100111).map((x) => x.row.file_name)).toEqual([
+    "t2a.jpg",
+  ]);
+  // Plain chat (sections null): the whole list.
+  expect(visibleRows(rows, null, collapsed, -100111)).toEqual(rows);
 });

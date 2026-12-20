@@ -10,7 +10,7 @@ const table = {
   onSort: vi.fn(),
   onResize: vi.fn(),
   onDownload: vi.fn(),
-  selectedUniqueId: null,
+  selectedRowId: null,
   onSelect: vi.fn(),
 };
 const sections = [

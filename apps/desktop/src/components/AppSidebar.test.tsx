@@ -174,3 +174,10 @@ test("settings button sits below Connect chat and fires onOpenSettings", async (
   await user.click(settingsBtn);
   expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
 });
+
+test("server rows are pinned to the expanded-item height (h-8) in both modes", () => {
+  renderSidebar({ collapsed: true });
+  const collapsedBtn = document.querySelector('[data-testid="dot-srv-a"]')!
+    .parentElement!;
+  expect(collapsedBtn.className.split(/\s+/)).toContain("h-8");
+});

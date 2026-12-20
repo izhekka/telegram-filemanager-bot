@@ -19,6 +19,7 @@ import {
   mergeTopicNames,
   nextSort,
   sortRows,
+  visibleRows,
   type CatalogRow,
   type SortKey,
   type TableSort,
@@ -66,6 +67,8 @@ function Main() {
   const [downloadsOpen, setDownloadsOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(160);
   const [downloadsWidth, setDownloadsWidth] = useState(320);
+  // Preview island height in the right gutter; null = 50/50 with Downloads.
+  const [previewHeight, setPreviewHeight] = useState<number | null>(null);
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const clamp = (v: number, lo: number, hi: number) =>
     Math.min(hi, Math.max(lo, v));
@@ -124,6 +127,8 @@ function Main() {
         setSelectedChatId(restored.selectedChatId);
         setExpandedIds(restored.expandedServerIds);
         setSidebarWidth(restored.sidebarWidth);
+        setDownloadsWidth(restored.downloadsWidth);
+        setPreviewHeight(restored.previewHeight);
         setVisibleTypes(restored.visibleTypes);
         setSort(restored.sort);
         setColumnWidths(restored.columnWidths);
@@ -154,6 +159,8 @@ function Main() {
       selectedChatId,
       expandedServerIds: expandedIds,
       sidebarWidth,
+      downloadsWidth,
+      previewHeight,
       visibleTypes,
       collapsedSections,
       columnWidths,
@@ -165,11 +172,61 @@ function Main() {
     selectedChatId,
     expandedIds,
     sidebarWidth,
+    downloadsWidth,
+    previewHeight,
     visibleTypes,
     collapsedSections,
     columnWidths,
     sort,
   ]);
+
+  // Arrow-key row navigation (owner AC): Up/Down moves the selection through
+  // the visible rows — across topic sections, clamped at the ends — instead
+  // of scrolling the list (preventDefault). Inputs and buttons keep their own
+  // arrow behavior; the scroll follows the selection via the rows'
+  // data-selected-row marker (jsdom has no scrollIntoView → optional call).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.tagName === "SELECT" ||
+          t.isContentEditable ||
+          // Optional: the target may be window (no .closest).
+          t.closest?.('button, [role="button"], [role="separator"]'))
+      )
+        return;
+      if (settingsOpen || showConnect) return;
+      const list = visibleRows(sortedRows, sections, collapsedSections, selectedChatId);
+      if (list.length === 0) return;
+      // Per-record identity: duplicate links share file_unique_id, so the
+      // cursor keys on row.id (owner fix request).
+      const cur = selectedRow
+        ? list.findIndex((r) => r.row.id === selectedRow.row.id)
+        : -1;
+      const target =
+        cur === -1
+          ? list[e.key === "ArrowDown" ? 0 : list.length - 1]
+          : list[
+              e.key === "ArrowDown"
+                ? Math.min(cur + 1, list.length - 1)
+                : Math.max(cur - 1, 0)
+            ];
+      e.preventDefault();
+      setSelectedRow(target);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sortedRows, sections, collapsedSections, selectedChatId, selectedRow, settingsOpen, showConnect]);
+
+  // Keep the keyboard-driven selection visible: minimal scroll to the row.
+  useEffect(() => {
+    const el = document.querySelector('[data-selected-row="true"]');
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedRow]);
 
   // Fetch groups when a server is newly expanded (refetch on every expand).
   const prevExpandedRef = useRef<string[]>([]);
@@ -408,7 +465,7 @@ function Main() {
     onResize: (k: SortKey, w: number) => setColumnWidths((m) => ({ ...m, [k]: w })),
     onDownload: (r: CatalogRow["row"][]) => void onDownload(r),
     onOpenLink,
-    selectedUniqueId: selectedRow?.row.file_unique_id ?? null,
+    selectedRowId: selectedRow?.row.id ?? null,
     onSelect: setSelectedRow,
   };
 
@@ -512,6 +569,8 @@ function Main() {
         open={downloadsOpen}
         width={downloadsWidth}
         sliding={resizing === "right"}
+        previewHeight={previewHeight}
+        onPreviewHeightChange={setPreviewHeight}
         preview={<PreviewPanel serverId={selectedServerId} selected={selectedRow} />}
         downloads={<DownloadsPanel namesByUniqueId={namesByUniqueId} ytIds={ytIds} />}
       />

@@ -84,6 +84,9 @@ test("mount does not wipe a previously persisted ui state (persist waits for res
     selectedChatId: null,
     expandedServerIds: ["srv-1"],
     sidebarWidth: 160,
+    // Right-pane defaults: an old-format entry restores with the new fields.
+    downloadsWidth: 320,
+    previewHeight: null,
     collapsedSections: [],
     columnWidths: {},
     sort: null,
@@ -514,4 +517,93 @@ test("the Sort dropdown is gone", async () => {
   render(<App />);
   await vi.waitFor(() => expect(mocked.loadCatalog).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: /^sort/i })).not.toBeInTheDocument();
+});
+
+test("arrow keys move the selection through rows; typing arrows stay in the input", async () => {
+  const user = userEvent.setup();
+  mocked.loadCatalog.mockResolvedValue([
+    rowFor("a.jpg", -100111),
+    rowFor("b.jpg", -100111),
+    rowFor("c.jpg", -100111),
+  ]);
+  vi.mocked(tauri.getThumbnail).mockResolvedValue("data:image/jpeg;base64,t");
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team"));
+  await vi.waitFor(() => expect(screen.getByText("a.jpg")).toBeInTheDocument());
+
+  const press = (key: string) =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+  // The selected name also renders in the Preview island — take the table row.
+  const rowOf = (name: string) =>
+    screen.getAllByText(name).map((el) => el.closest("tr")).find(Boolean)!;
+
+  // Down with no selection: selects the first row and cancels the default
+  // list scroll (dispatchEvent answers false when preventDefault ran).
+  expect(press("ArrowDown")).toBe(false);
+  await vi.waitFor(() => expect(tauri.getThumbnail).toHaveBeenCalled());
+  expect(rowOf("a.jpg")).toHaveClass("bg-accent");
+
+  // Down again: into the second row.
+  press("ArrowDown");
+  await vi.waitFor(() =>
+    expect(rowOf("b.jpg")).toHaveClass("bg-accent"),
+  );
+  expect(rowOf("a.jpg")).not.toHaveClass("bg-accent");
+
+  // Up: back to the first row; Up again clamps at the top.
+  press("ArrowUp");
+  await vi.waitFor(() =>
+    expect(rowOf("a.jpg")).toHaveClass("bg-accent"),
+  );
+  press("ArrowUp");
+  expect(rowOf("b.jpg")).not.toHaveClass("bg-accent");
+
+  // Arrows typed into the search box go to the input, not the selection.
+  await user.click(screen.getByPlaceholderText("Search files and captions…"));
+  press("ArrowDown");
+  expect(rowOf("a.jpg")).toHaveClass("bg-accent");
+  expect(rowOf("b.jpg")).not.toHaveClass("bg-accent");
+});
+
+test("duplicate links select per record: highlights and arrow nav stay per-row", async () => {
+  const user = userEvent.setup();
+  const mk = (name: string, id: string, uid: string) => {
+    const base = rowFor(name, -100111);
+    return { ...base, row: { ...base.row, id, file_unique_id: uid, media_type: "link" } };
+  };
+  mocked.loadCatalog.mockResolvedValue([
+    mk("a.jpg", "row-a", "uniq-a"),
+    mk("https://t.me/x", "row-b", "url-hash"),
+    mk("https://t.me/x", "row-c", "url-hash"),
+  ]);
+  vi.mocked(tauri.getThumbnail).mockResolvedValue("data:image/jpeg;base64,t");
+  render(<App />);
+  await vi.waitFor(() => expect(screen.getByText("alpha.local")).toBeInTheDocument());
+  await user.click(screen.getByText("alpha.local"));
+  await user.click(screen.getByText("Design Team"));
+  await vi.waitFor(() => expect(screen.getByText("a.jpg")).toBeInTheDocument());
+  const press = (key: string) =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+  const dupRow = (i: number) => screen.getAllByText("https://t.me/x")[i].closest("tr")!;
+
+  // Real key presses are separated by a render — the handler closes over
+  // the selection — so the test awaits each step before the next press.
+  press("ArrowDown"); // row-a
+  const rowA = screen.getAllByText("a.jpg").map((el) => el.closest("tr")).find(Boolean)!;
+  await vi.waitFor(() => expect(rowA).toHaveClass("bg-accent"));
+  press("ArrowDown"); // row-b — the first duplicate
+  await vi.waitFor(() => expect(dupRow(0)).toHaveClass("bg-accent"));
+  expect(dupRow(1)).not.toHaveClass("bg-accent");
+
+  // Down again: INTO the second duplicate record (not stuck, not both).
+  press("ArrowDown");
+  await vi.waitFor(() => expect(dupRow(1)).toHaveClass("bg-accent"));
+  expect(dupRow(0)).not.toHaveClass("bg-accent");
+
+  // Up: back to row-b — navigation treats the records as distinct rows.
+  press("ArrowUp");
+  await vi.waitFor(() => expect(dupRow(0)).toHaveClass("bg-accent"));
+  expect(dupRow(1)).not.toHaveClass("bg-accent");
 });

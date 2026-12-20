@@ -32,8 +32,9 @@ interface Props {
   onDownload: (rows: CatalogRow["row"][]) => void;
   /** Link rows only: open the row's URL in the system browser. */
   onOpenLink?: (row: CatalogRow["row"]) => void;
-  /** file_unique_id of the selected row (drives the Preview panel). */
-  selectedUniqueId: string | null;
+  /** DB record id of the selected row (drives the Preview panel). Links
+   *  sharing a URL share file_unique_id, so selection keys on row.id. */
+  selectedRowId: string | null;
   onSelect: (row: CatalogRow) => void;
 }
 
@@ -50,7 +51,7 @@ export default function FileTable({
   onResize,
   onDownload,
   onOpenLink,
-  selectedUniqueId,
+  selectedRowId,
   onSelect,
 }: Props) {
   const startResize = (e: React.MouseEvent, c: ColumnDef) => {
@@ -131,8 +132,11 @@ export default function FileTable({
             <TableRow
               key={r.row.id}
               onClick={() => onSelect(r)}
+              data-selected-row={
+                selectedRowId === r.row.id ? "true" : undefined
+              }
               className={`border-b border-border/50 hover:bg-accent/50 ${
-                selectedUniqueId === r.row.file_unique_id ? "bg-accent" : ""
+                selectedRowId === r.row.id ? "bg-accent" : ""
               }`}
             >
               <TableCell className="px-2 py-1 text-center">

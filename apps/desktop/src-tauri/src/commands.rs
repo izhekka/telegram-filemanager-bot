@@ -394,15 +394,17 @@ pub async fn get_thumbnail<R: tauri::Runtime>(
     if !crate::thumbs::uid_is_safe(&file_unique_id) {
         return Err("invalid file unique id".into());
     }
-    if let Some(answer) = crate::thumbs::cached_answer(&dir, &state.thumbs_memo, &file_unique_id)
-    {
+    // Cache/memo key: versioned so rule changes re-fetch instead of serving
+    // stale entries (see `thumbs::cache_key`).
+    let cache_key = crate::thumbs::cache_key(&file_unique_id);
+    if let Some(answer) = crate::thumbs::cached_answer(&dir, &state.thumbs_memo, &cache_key) {
         return answer;
     }
     if let Some(url) = url {
         return match crate::links::youtube_id(&url) {
             None => {
                 // Permanent negative: a link with no YouTube thumbnail.
-                crate::thumbs::write_none_marker(&dir, &file_unique_id)
+                crate::thumbs::write_none_marker(&dir, &cache_key)
                     .map_err(|e| e.to_string())?;
                 Ok(None)
             }
@@ -413,7 +415,7 @@ pub async fn get_thumbnail<R: tauri::Runtime>(
                         .await?;
                 match fetched {
                     Err(crate::thumbs::ThumbHttpDisposition::Permanent) => {
-                        crate::thumbs::write_none_marker(&dir, &file_unique_id)
+                        crate::thumbs::write_none_marker(&dir, &cache_key)
                             .map_err(|e| e.to_string())?;
                         Ok(None)
                     }
@@ -421,18 +423,18 @@ pub async fn get_thumbnail<R: tauri::Runtime>(
                     Err(_) => Err("thumb fetch failed transiently".into()),
                     Ok(bytes) => {
                         let Some(mime) = crate::thumbs::sniff_mime(&bytes) else {
-                            crate::thumbs::write_none_marker(&dir, &file_unique_id)
+                            crate::thumbs::write_none_marker(&dir, &cache_key)
                                 .map_err(|e| e.to_string())?;
                             return Ok(None);
                         };
-                        crate::thumbs::store(&dir, &file_unique_id, mime, &bytes)
+                        crate::thumbs::store(&dir, &cache_key, mime, &bytes)
                             .map_err(|e| e.to_string())?;
                         let data_url = crate::thumbs::data_url(mime, &bytes);
                         state
                             .thumbs_memo
                             .lock()
                             .unwrap()
-                            .insert(file_unique_id.clone(), data_url.clone());
+                            .insert(cache_key.clone(), data_url.clone());
                         Ok(Some(data_url))
                     }
                 }
@@ -446,7 +448,7 @@ pub async fn get_thumbnail<R: tauri::Runtime>(
         source.as_ref(),
         chat_id,
         message_id,
-        &file_unique_id,
+        &cache_key,
     )
     .await
 }

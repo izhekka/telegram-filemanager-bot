@@ -95,29 +95,28 @@ pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// Index of the variant to download, per the spec's rule: among located
-/// variants prefer the smallest payload whose max dimension is in
-/// `200..=640`; else the smallest located; else the first inline variant
-/// with payload; `None` when nothing qualifies.
+/// Index of the variant to download, per the owner's 2026-12-21 preview
+/// ruling (the island scales the image to fill its space, so fetch the
+/// sharpest variant): among located variants prefer the largest payload;
+/// else the first inline variant with payload; `None` when nothing
+/// qualifies.
 pub fn pick_index(variants: &[ThumbVariant]) -> Option<usize> {
     let located = |v: &ThumbVariant| v.located && v.bytes > 0;
     let inline = |v: &ThumbVariant| !v.located && v.bytes > 0;
-    let in_range = |v: &ThumbVariant| v.width.max(v.height) >= 200 && v.width.max(v.height) <= 640;
     variants
         .iter()
         .enumerate()
-        .filter(|(_, v)| located(v) && in_range(v))
-        .min_by_key(|(_, v)| v.bytes)
+        .filter(|(_, v)| located(v))
+        .max_by_key(|(_, v)| v.bytes)
         .map(|(i, _)| i)
-        .or_else(|| {
-            variants
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| located(v))
-                .min_by_key(|(_, v)| v.bytes)
-                .map(|(i, _)| i)
-        })
         .or_else(|| variants.iter().position(inline))
+}
+
+/// Versioned cache-file key: v1 entries were fetched under the old
+/// smallest-fit variant rule, so the prefix makes every uid re-fetch under
+/// the sharpest-variant rule instead of serving stale small thumbs.
+pub fn cache_key(uid: &str) -> String {
+    format!("v2-{uid}")
 }
 
 pub fn data_url(mime: &str, bytes: &[u8]) -> String {
@@ -637,15 +636,15 @@ mod tests {
     // --- pick_index ---
 
     #[test]
-    fn prefers_smallest_located_in_preferred_dimension_range() {
+    fn prefers_largest_located_variant() {
         let v = [variant(true, 90_000, 320, 240), variant(true, 300_000, 800, 600)];
-        assert_eq!(pick_index(&v), Some(0));
+        assert_eq!(pick_index(&v), Some(1));
     }
 
     #[test]
-    fn falls_back_to_smallest_located_when_none_in_range() {
-        let v = [variant(true, 300_000, 1280, 960), variant(true, 500_000, 2560, 1920)];
-        assert_eq!(pick_index(&v), Some(0));
+    fn largest_wins_regardless_of_dimension_range() {
+        let v = [variant(true, 40_000, 400, 300), variant(true, 50_000, 640, 480)];
+        assert_eq!(pick_index(&v), Some(1));
     }
 
     #[test]
@@ -665,10 +664,12 @@ mod tests {
         assert_eq!(pick_index(&v), None);
     }
 
+    // --- cache_key ---
+
     #[test]
-    fn range_prefers_smallest_bytes_among_candidates() {
-        let v = [variant(true, 50_000, 640, 480), variant(true, 40_000, 400, 300)];
-        assert_eq!(pick_index(&v), Some(1));
+    fn cache_key_prefixes_the_uid_for_v2() {
+        assert_eq!(cache_key("u1"), "v2-u1");
+        assert!(uid_is_safe(&cache_key("u1")));
     }
 
     // --- data_url ---

@@ -122,6 +122,21 @@ export function groupByTopic(rows: CatalogRow[]): TopicSection[] | null {
     }));
 }
 
+/** Visible rows in render order: sections' rows skipping collapsed ones;
+ *  a plain chat (sections null) is the whole list. Keys match
+ *  TopicSections' sectionKey ("<chatId>:<id>"). */
+export function visibleRows(
+  rows: CatalogRow[],
+  sections: TopicSection[] | null,
+  collapsed: string[],
+  chatId: number | null,
+): CatalogRow[] {
+  if (sections === null) return rows;
+  return sections.flatMap((s) =>
+    collapsed.includes(`${chatId}:${s.id}`) ? [] : s.rows,
+  );
+}
+
 /** Section-name precedence (spec 2026-12-20-topic-name-backfill): the MTProto
  *  backfill wins; the server's chats list backs it up. Keys of `fetched` are
  *  stringified thread ids (JSON round-trip). */

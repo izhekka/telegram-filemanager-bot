@@ -14,6 +14,10 @@ export interface UiState {
   expandedServerIds: string[];
   /** Left gutter (sidebar) width in px, persisted across restarts. */
   sidebarWidth: number;
+  /** Right gutter (downloads aside) width in px, persisted across restarts. */
+  downloadsWidth: number;
+  /** Preview island height in px inside the right gutter; null = 50/50. */
+  previewHeight: number | null;
   /** File types shown in the filter panel/catalog; undefined = all. */
   visibleTypes?: string[];
   /** Closed topic sections ("<chatId>:<id>"); absent = open, so new ones open. */
@@ -33,6 +37,8 @@ const DEFAULTS: UiState = {
   selectedChatId: null,
   expandedServerIds: [],
   sidebarWidth: 160,
+  downloadsWidth: 320,
+  previewHeight: null,
   collapsedSections: [],
   columnWidths: {},
   sort: null,
@@ -71,6 +77,14 @@ function rawLoad(serverIds: string[]): UiState {
       typeof o.sidebarWidth === "number" && Number.isFinite(o.sidebarWidth)
         ? o.sidebarWidth
         : DEFAULTS.sidebarWidth;
+    const downloadsWidth =
+      typeof o.downloadsWidth === "number" && Number.isFinite(o.downloadsWidth)
+        ? o.downloadsWidth
+        : DEFAULTS.downloadsWidth;
+    const previewHeight =
+      typeof o.previewHeight === "number" && Number.isFinite(o.previewHeight)
+        ? o.previewHeight
+        : null;
     const visibleTypes = Array.isArray(o.visibleTypes)
       ? o.visibleTypes.filter((x): x is string => typeof x === "string")
       : undefined;
@@ -93,6 +107,8 @@ function rawLoad(serverIds: string[]): UiState {
       selectedChatId,
       expandedServerIds,
       sidebarWidth,
+      downloadsWidth,
+      previewHeight,
       visibleTypes,
       collapsedSections,
       columnWidths,

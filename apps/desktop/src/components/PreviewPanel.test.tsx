@@ -72,6 +72,13 @@ test("a resolved thumb renders as the image with the name below", async () => {
   );
   const img = await screen.findByRole("img");
   expect(img).toHaveAttribute("src", "data:image/jpeg;base64,abc");
+  // Fills its island (spec request 5): scales UP with the box — the img
+  // element fills it (w/h full), bitmap letterboxed by object-contain.
+  const classes = img.className.split(/\s+/);
+  expect(classes).toContain("object-contain");
+  expect(classes).toContain("w-full");
+  expect(classes).toContain("h-full");
+  expect(classes).not.toContain("max-h-72");
   expect(screen.getByText("holiday.jpg")).toBeInTheDocument();
   expect(getThumbnail).toHaveBeenCalledWith("srv", expect.objectContaining({ file_unique_id: "uniq1" }), undefined);
 });
@@ -83,6 +90,29 @@ test("a null answer (no thumb) renders the type icon + name", async () => {
   );
   await screen.findByText("holiday.jpg");
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});
+
+test("icon view matches the thumb layout: icon centered, name at the bottom", async () => {
+  getThumbnail.mockResolvedValue(null);
+  render(
+    <PreviewPanel
+      serverId="srv"
+      selected={makeRow({
+        media_type: "link",
+        file_name: "https://t.me/calendarObot?startapp=group",
+      })}
+    />,
+  );
+  await screen.findByText(/t\.me\/calendarObot/);
+  const icon = document.querySelector("svg.size-12")!;
+  // The icon sits in the flex-1 centered wrapper (same box the image uses).
+  const wrapper = icon.parentElement!;
+  expect(wrapper.className.split(/\s+/)).toContain("flex-1");
+  // The name is the next sibling: pinned below the centered area, at the
+  // island's bottom like a thumb's filename.
+  expect(screen.getByText(/t\.me\/calendarObot/).previousElementSibling).toBe(
+    wrapper,
+  );
 });
 
 test("a rejected fetch renders the error line", async () => {

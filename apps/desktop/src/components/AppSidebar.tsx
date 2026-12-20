@@ -90,7 +90,10 @@ export default function AppSidebar({
                   only toggles expansion; the hover pill is transient. */}
               <div className="group flex w-full items-center rounded-lg hover:bg-selected/50">
                 <button
-                  className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-1.5 text-left"
+                  // h-8 pins the row to the expanded-item height (6px
+                  // padding ×2 + 20px text line) so the collapsed icon rail
+                  // matches the expanded list (owner fix request).
+                  className="flex h-8 min-w-0 flex-1 items-center gap-2.5 px-2.5 py-1.5 text-left"
                   title={`${host} — ${statusWord}`}
                   onClick={() => onServerRowClick(s.id)}
                 >
