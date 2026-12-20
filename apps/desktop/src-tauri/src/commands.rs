@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use grammers_client::tl;
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::{ArchiveClient, ApiChatRow, ListParams};
 use crate::downloader::{DownloadEvent, DownloadItem, EventSink, Queue};
+use crate::resolver;
 use crate::session::{self, Engine, SessionViewAdapter};
 use crate::settings::{self, ServerEntry, Settings};
 use crate::source::GrammersSource;
@@ -321,6 +323,50 @@ impl<R: tauri::Runtime> crate::downloader::SourceResolver for EngineResolver<R> 
             Ok(s)
         })
     }
+}
+
+/// Map the getForumTopicsById response to thread id → title, skipping
+/// deleted topics (they carry no title).
+fn topic_titles(topics: &[tl::enums::ForumTopic]) -> HashMap<i64, String> {
+    topics
+        .iter()
+        .filter_map(|t| match t {
+            tl::enums::ForumTopic::Topic(t) => Some((t.id as i64, t.title.clone())),
+            tl::enums::ForumTopic::Deleted(_) => None,
+        })
+        .collect()
+}
+
+/// MTProto backfill of forum topic names for the file-table sections
+/// (spec 2026-12-20-topic-name-backfill). Topic ids are Telegram message
+/// ids, so the i64 → i32 cast for the TL Vector<int> is safe.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn topic_names<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    server_id: String,
+    chat_id: i64,
+    thread_ids: Vec<i64>,
+) -> Result<HashMap<i64, String>, String> {
+    let source = ensure_source(&app, &server_id).await?;
+    let peer = resolver::resolve_or_learn(&*source.view, chat_id, |ambient| {
+        let client = source.client.clone();
+        async move {
+            client
+                .resolve_peer(ambient)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await?;
+    let req = tl::functions::messages::GetForumTopicsById {
+        peer: tl::enums::InputPeer::from(peer),
+        topics: thread_ids.iter().map(|&t| t as i32).collect(),
+    };
+    let res = match source.client.invoke(&req).await.map_err(|e| e.to_string())? {
+        tl::enums::messages::ForumTopics::Topics(res) => res,
+    };
+    Ok(topic_titles(&res.topics))
 }
 
 /// Thumbnail for the selected file, as a base64 data URL. `Ok(None)` = the
@@ -675,6 +721,58 @@ mod tests {
         fn free_bytes(&self, _dir: &std::path::Path) -> u64 {
             u64::MAX
         }
+    }
+
+    // --- topic_names response mapping (spec 2026-12-20-topic-name-backfill) ---
+
+    #[test]
+    fn topic_titles_maps_topics_and_skips_deleted() {
+        let channel =
+            || tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 1 });
+        let topics = vec![
+            tl::enums::ForumTopic::Topic(tl::types::ForumTopic {
+                my: false,
+                closed: false,
+                pinned: false,
+                short: false,
+                hidden: false,
+                title_missing: false,
+                id: 7,
+                date: 0,
+                peer: channel(),
+                title: "Design".into(),
+                icon_color: 0,
+                icon_emoji_id: None,
+                top_message: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                unread_count: 0,
+                unread_mentions_count: 0,
+                unread_reactions_count: 0,
+                unread_poll_votes_count: 0,
+                from_id: channel(),
+                notify_settings: tl::enums::PeerNotifySettings::Settings(
+                    tl::types::PeerNotifySettings {
+                        show_previews: None,
+                        silent: None,
+                        mute_until: None,
+                        ios_sound: None,
+                        android_sound: None,
+                        other_sound: None,
+                        stories_muted: None,
+                        stories_hide_sender: None,
+                        stories_ios_sound: None,
+                        stories_android_sound: None,
+                        stories_other_sound: None,
+                    },
+                ),
+                draft: None,
+            }),
+            tl::enums::ForumTopic::Deleted(tl::types::ForumTopicDeleted { id: 9 }),
+        ];
+        let m = topic_titles(&topics);
+        assert_eq!(m.get(&7).map(String::as_str), Some("Design"));
+        assert!(!m.contains_key(&9));
     }
 
     /// Mock-app dispatch test: `fetch_chats` must actually EXECUTE when the

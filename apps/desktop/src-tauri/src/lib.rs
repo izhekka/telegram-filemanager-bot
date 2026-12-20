@@ -78,6 +78,7 @@ pub fn run() {
             crate::commands::probe_servers,
             crate::commands::load_catalog,
             crate::commands::get_thumbnail,
+            crate::commands::topic_names,
             crate::commands::enqueue_download,
             crate::commands::enqueue_youtube_download,
             crate::commands::pause_downloads,

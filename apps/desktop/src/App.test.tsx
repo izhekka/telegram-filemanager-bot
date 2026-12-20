@@ -22,6 +22,7 @@ vi.mock("./lib/tauri", () => ({
   updateServer: vi.fn(),
   deleteServer: vi.fn(),
   fetchChats: vi.fn(),
+  fetchTopicNames: vi.fn(),
   probeServers: vi.fn(),
   getSettingsView: vi.fn(),
   testConnection: vi.fn(),
@@ -47,6 +48,7 @@ beforeEach(() => {
     { id: "srv-2", ok: false },
   ]);
   mocked.loadCatalog.mockResolvedValue([]);
+  mocked.fetchTopicNames.mockResolvedValue({});
   mocked.fetchChats.mockImplementation((serverId: string) =>
     Promise.resolve(
       serverId === "srv-1"
@@ -460,6 +462,34 @@ test("a forum chat renders topic sections; a plain chat renders one table", asyn
   await screen.findByText("a.pdf");
   expect(screen.queryByRole("button", { name: /General/ })).not.toBeInTheDocument();
   expect(screen.getAllByRole("table")).toHaveLength(1);
+});
+
+test("MTProto topic names: fetched title wins; on failure the placeholder stays", async () => {
+  const inTopic = (name: string, thread: number | null) => {
+    const r = rowFor(name, -100111);
+    r.row.message_thread_id = thread;
+    r.row.id = `row-${name}`;
+    return r;
+  };
+  mocked.loadCatalog.mockResolvedValue([inTopic("a.pdf", 7), inTopic("b.pdf", null)]);
+  // The server never learned this topic's name — only MTProto has it.
+  mocked.fetchChats.mockResolvedValue([
+    { id: -100111, parent_id: 0, name: "Design Team" },
+    { id: 7, parent_id: -100111, name: null },
+  ]);
+  mocked.fetchTopicNames.mockResolvedValueOnce({ "7": "Design" });
+  withUi();
+  const { unmount } = render(<App />);
+  await screen.findByText("a.pdf");
+  expect(screen.getByRole("button", { name: /Design/ })).toBeInTheDocument();
+  unmount();
+
+  // MTProto failure keeps today's fallbacks (placeholder, no error UI).
+  mocked.loadCatalog.mockResolvedValue([inTopic("a.pdf", 7), inTopic("b.pdf", null)]);
+  mocked.fetchTopicNames.mockRejectedValueOnce(new Error("CHANNEL_INVALID"));
+  render(<App />);
+  await screen.findByText("a.pdf");
+  expect(screen.getByRole("button", { name: /Topic 7/ })).toBeInTheDocument();
 });
 
 test("clicking a header sorts and the choice is saved", async () => {

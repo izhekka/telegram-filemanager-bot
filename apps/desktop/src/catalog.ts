@@ -121,3 +121,15 @@ export function groupByTopic(rows: CatalogRow[]): TopicSection[] | null {
       rows: rs,
     }));
 }
+
+/** Section-name precedence (spec 2026-12-20-topic-name-backfill): the MTProto
+ *  backfill wins; the server's chats list backs it up. Keys of `fetched` are
+ *  stringified thread ids (JSON round-trip). */
+export function mergeTopicNames(
+  server: Map<number, string>,
+  fetched?: Record<string, string>,
+): Map<number, string> {
+  const m = new Map(server);
+  for (const [k, v] of Object.entries(fetched ?? {})) m.set(Number(k), v);
+  return m;
+}

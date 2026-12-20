@@ -52,6 +52,14 @@ export const deleteServer = (id: string): Promise<void> => invoke("delete_server
 export const fetchChats = (serverId: string): Promise<ChatRow[]> =>
   invoke("fetch_chats", { server_id: serverId });
 
+/** MTProto backfill of topic titles for the file-table sections. */
+export const fetchTopicNames = (
+  serverId: string,
+  chatId: number,
+  threadIds: number[],
+): Promise<Record<string, string>> =>
+  invoke("topic_names", { server_id: serverId, chat_id: chatId, thread_ids: threadIds });
+
 export interface ProbeView {
   id: string;
   ok: boolean;

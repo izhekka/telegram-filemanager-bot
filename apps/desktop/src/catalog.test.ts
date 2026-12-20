@@ -2,6 +2,7 @@ import {
   albumCaption,
   groupAlbums,
   groupByTopic,
+  mergeTopicNames,
   nextSort,
   sortRows,
   type CatalogRow,
@@ -93,4 +94,16 @@ test("groupByTopic: null without topics; General first, then by thread id", () =
   expect(s.map((x) => x.id)).toEqual(["general", "2", "9"]);
   expect(s[0].rows).toEqual([g]);
   expect(s[1].threadId).toBe(2);
+});
+
+test("mergeTopicNames: fetched wins, missing fetch keeps server names", () => {
+  const server = new Map([
+    [7, "Old"],
+    [8, "Server 8"],
+  ]);
+  const m = mergeTopicNames(server, { "7": "New", "9": "Fetched 9" });
+  expect(m.get(7)).toBe("New");
+  expect(m.get(8)).toBe("Server 8");
+  expect(m.get(9)).toBe("Fetched 9");
+  expect(mergeTopicNames(server).get(7)).toBe("Old");
 });

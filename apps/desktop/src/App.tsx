@@ -16,6 +16,7 @@ import TopicSections from "./components/TopicSections";
 import { MEDIA_TYPES } from "@tgarchive/shared";
 import {
   groupByTopic,
+  mergeTopicNames,
   nextSort,
   sortRows,
   type CatalogRow,
@@ -28,6 +29,7 @@ import {
   enqueueDownload,
   enqueueYouTubeDownload,
   fetchChats,
+  fetchTopicNames,
   listServers,
   loadCatalog,
   openFolderDialog,
@@ -74,7 +76,9 @@ function Main() {
   // Sort first so it holds inside every topic section.
   const sortedRows = useMemo(() => sortRows(rows, sort), [rows, sort]);
   const sections = useMemo(() => groupByTopic(sortedRows), [sortedRows]);
-  // Topic names of the selected group, from the chats list.
+  // Topic names of the selected group: the server's chats list, overlaid
+  // by the MTProto backfill (spec 2026-12-20-topic-name-backfill).
+  const [mtprotoNames, setMtprotoNames] = useState<Record<string, Record<string, string>>>({});
   const topicNames = useMemo(() => {
     const list = selectedServerId === null ? undefined : chatsByServer[selectedServerId];
     const m = new Map<number, string>();
@@ -83,8 +87,13 @@ function Main() {
         if (c.parent_id === selectedChatId && c.name) m.set(c.id, c.name);
       }
     }
-    return m;
-  }, [chatsByServer, selectedServerId, selectedChatId]);
+    return mergeTopicNames(
+      m,
+      selectedServerId === null || selectedChatId === null
+        ? undefined
+        : mtprotoNames[`${selectedServerId}:${selectedChatId}`],
+    );
+  }, [chatsByServer, mtprotoNames, selectedServerId, selectedChatId]);
   // Ids of downloads running on the yt-dlp lane (no pause/resume there).
   const [ytIds, setYtIds] = useState<Set<string>>(new Set());
   const chosenDirRef = useRef(chosenDir);
@@ -228,6 +237,21 @@ function Main() {
         });
         if (superseded()) return;
         setRows(loaded);
+        // Backfill current topic titles over MTProto, in memory per
+        // server:chat (re-fetched every load, so renames show). Only for a
+        // selected chat: a server-wide load mixes chats, no single peer.
+        const threadIds = [
+          ...new Set(
+            loaded.map((r) => r.row.message_thread_id).filter((t): t is number => t !== null),
+          ),
+        ];
+        if (chatId !== null && threadIds.length > 0) {
+          void fetchTopicNames(sid, chatId, threadIds)
+            .then((names) => setMtprotoNames((m) => ({ ...m, [`${sid}:${chatId}`]: names })))
+            .catch(() => {
+              // MTProto failed: keep server/placeholder names.
+            });
+        }
         // Selection survives a refresh only while the file is still listed.
         setSelectedRow((cur) =>
           cur && loaded.some((r) => r.row.file_unique_id === cur.row.file_unique_id)
