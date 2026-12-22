@@ -16,6 +16,8 @@ vi.mock("./lib/tauri", () => ({
   enqueueDownload: vi.fn(),
   enqueueYouTubeDownload: vi.fn(),
   openUrl: vi.fn(),
+  getDownloadDir: vi.fn(),
+  setDownloadDir: vi.fn(),
   openFolderDialog: vi.fn(),
   listServers: vi.fn(),
   addServer: vi.fn(),
@@ -32,6 +34,9 @@ vi.mock("./lib/tauri", () => ({
   revealInFolder: vi.fn(),
   openFile: vi.fn(),
   getThumbnail: vi.fn(),
+  fileExists: vi.fn(async () => true),
+  listDownloadHistory: vi.fn(async () => []),
+  removeDownloadHistory: vi.fn(async () => undefined),
 }));
 const mocked = vi.mocked(tauri);
 
@@ -39,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   mocked.getSettingsView.mockResolvedValue({ configured: true });
+  mocked.getDownloadDir.mockResolvedValue("/Users/demo/Downloads");
   mocked.listServers.mockResolvedValue([
     { id: "srv-1", api_base_url: "https://alpha.local" },
     { id: "srv-2", api_base_url: "https://beta.local" },
@@ -313,7 +319,6 @@ test("download on a YouTube link row uses the yt lane, not the MTProto queue", a
     unavailable: false,
   };
   mocked.loadCatalog.mockResolvedValue([linkRow]);
-  mocked.openFolderDialog.mockResolvedValue("/Users/demo/Downloads");
   mocked.enqueueYouTubeDownload.mockResolvedValue("yt-run-1");
   localStorage.setItem(
     "tgarchive-ui-state-v1",

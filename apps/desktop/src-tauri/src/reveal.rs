@@ -33,6 +33,11 @@ pub fn open_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("open {url}: {e}"))
 }
 
+/// Whether the file exists on disk (drives the missing-file row state).
+pub fn exists(path: &str) -> bool {
+    Path::new(path).is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
@@ -73,6 +78,15 @@ mod tests {
         let missing = tmp.path().join("clip.mp4");
         let err = open(&missing.to_string_lossy()).unwrap_err();
         assert!(err.contains("clip.mp4"));
+    }
+
+    #[test]
+    fn exists_true_for_a_real_file_and_false_for_missing() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("clip.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(exists(&file.to_string_lossy()));
+        assert!(!exists(&tmp.path().join("gone.mp4").to_string_lossy()));
     }
 
     #[test]

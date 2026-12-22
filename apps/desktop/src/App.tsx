@@ -31,11 +31,12 @@ import {
   enqueueYouTubeDownload,
   fetchChats,
   fetchTopicNames,
+  getDownloadDir,
   listServers,
   loadCatalog,
-  openFolderDialog,
   openUrl,
   probeServers,
+  setDownloadDir as setDownloadDirSetting,
   type ChatRow,
   type ServerInfo,
 } from "./lib/tauri";
@@ -60,7 +61,8 @@ function Main() {
   const [mediaType, setMediaType] = useState<string | null>(null);
   // File types visible in the filter panel; undefined = all (settings).
   const [visibleTypes, setVisibleTypes] = useState<string[] | undefined>(undefined);
-  const [chosenDir, setChosenDir] = useState<string | null>(null);
+  // Download destination folder (settings); null until loaded / on failure.
+  const [downloadDir, setDownloadDir] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -99,8 +101,8 @@ function Main() {
   }, [chatsByServer, mtprotoNames, selectedServerId, selectedChatId]);
   // Ids of downloads running on the yt-dlp lane (no pause/resume there).
   const [ytIds, setYtIds] = useState<Set<string>>(new Set());
-  const chosenDirRef = useRef(chosenDir);
-  chosenDirRef.current = chosenDir;
+  const downloadDirRef = useRef(downloadDir);
+  downloadDirRef.current = downloadDir;
   const selectionRef = useRef({ serverId: selectedServerId, chatId: selectedChatId });
   selectionRef.current = { serverId: selectedServerId, chatId: selectedChatId };
   // Monotonic id of the newest catalog request (response-ordering guard).
@@ -149,6 +151,11 @@ function Main() {
     }, 60_000);
     return () => window.clearInterval(id);
   }, [probe]);
+
+  // Download destination folder: saved value or the OS Downloads default.
+  useEffect(() => {
+    void getDownloadDir().then(setDownloadDir).catch(() => {});
+  }, []);
 
   // Persist the UI state on every change — but only after the initial restore,
   // or the first render would wipe the stored state with defaults.
@@ -430,12 +437,8 @@ function Main() {
   const onDownload = useCallback(async (chosen: CatalogRow["row"][]) => {
     const sid = selectionRef.current.serverId;
     if (sid === null) return;
-    let dir = chosenDirRef.current;
-    if (dir === null) {
-      dir = await openFolderDialog();
-      if (dir === null) return; // user cancelled
-      setChosenDir(dir);
-    }
+    const dir = downloadDirRef.current;
+    if (dir === null) return; // folder not resolvable — same as a cancelled dialog
     for (const row of chosen) {
       // YouTube link rows go through the yt-dlp lane (no MTProto involved);
       // the url doubles as the file_unique_id so the panel can name the item.
@@ -479,6 +482,11 @@ function Main() {
             return base.includes(type) ? base.filter((t) => t !== type) : [...base, type];
           })
         }
+        downloadDir={downloadDir}
+        onDownloadDirChange={(dir) => {
+          setDownloadDir(dir);
+          void setDownloadDirSetting(dir);
+        }}
         onClose={() => setSettingsOpen(false)}
       />
     );

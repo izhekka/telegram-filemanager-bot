@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
+import { openFolderDialog } from "../lib/tauri";
 
 /** Display labels for the raw media_type keys (mirrors MediaTypeFilter). */
 const LABELS: Record<string, string> = {
@@ -22,12 +23,22 @@ interface Props {
   /** Types currently shown; every other type renders unchecked. */
   visibleTypes: string[] | undefined;
   onToggleType: (type: string) => void;
+  /** Download destination folder; null until loaded (OS Downloads shown). */
+  downloadDir: string | null;
+  /** Called with the picked folder; the caller persists it. */
+  onDownloadDirChange: (dir: string) => void;
   onClose: () => void;
 }
 
 /** Settings screen: horizontal tabs (General ships first), titled groups
  * inside a tab. Deselecting a type hides its filter chip and its rows. */
-export default function SettingsScreen({ visibleTypes, onToggleType, onClose }: Props) {
+export default function SettingsScreen({
+  visibleTypes,
+  onToggleType,
+  downloadDir,
+  onDownloadDirChange,
+  onClose,
+}: Props) {
   const visible = new Set(visibleTypes ?? MEDIA_TYPES);
   return (
     <div className="flex h-screen w-screen flex-col bg-shell p-1">
@@ -64,6 +75,23 @@ export default function SettingsScreen({ visibleTypes, onToggleType, onClose }: 
                       {LABELS[type] ?? type}
                     </Label>
                   ))}
+                </div>
+              </Group>
+              <Group title="Downloads">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm text-muted-foreground">
+                    {downloadDir ?? "System Downloads folder"}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => {
+                      const dir = await openFolderDialog();
+                      if (dir) onDownloadDirChange(dir);
+                    }}
+                  >
+                    Browse…
+                  </Button>
                 </div>
               </Group>
             </TabsContent>

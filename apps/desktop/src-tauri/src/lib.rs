@@ -6,7 +6,6 @@ mod links;
 mod reveal;
 mod resolver;
 mod session;
-mod settings;
 mod source;
 mod state;
 mod thumbs;
@@ -31,6 +30,24 @@ pub fn run() {
                 )))
                 .map_err(|e| format!("state db: {e}"))?,
             );
+            // Server tokens live in their servers sqlite rows (the db is 0600
+            // on unix). The keychain era ended 2026-12-22: tokens were
+            // migrated out and the app never touches the keychain.
+            let servers = tauri::async_runtime::block_on(async {
+                let rows = db.list_server_rows().await.map_err(|e| e.to_string())?;
+                Ok::<_, String>(
+                    rows.into_iter()
+                        .map(|r| crate::commands::ServerEntry {
+                            id: r.id,
+                            api_base_url: r.api_base_url,
+                            bearer_key: r.bearer_key,
+                            chat_id: r.chat_id,
+                            chat_title: r.chat_title,
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .map_err(|e| format!("load servers: {e}"))?;
             let sink = std::sync::Arc::new(crate::commands::TauriSink {
                 app: app.handle().clone(),
             });
@@ -50,16 +67,9 @@ pub fn run() {
             let q = queue.clone();
             tauri::async_runtime::spawn(async move { q.run().await });
             app.manage(crate::commands::AppState {
-                // Reload persisted settings so a restart keeps the app usable
-                // (load failure leaves an empty list => first-run gate, never a
-                // crash). load_settings also migrates the legacy single-server
-                // file to the servers list.
-                settings: std::sync::Mutex::new(
-                    crate::settings::load_settings(&app_data)
-                        .unwrap_or(None)
-                        .map(|s| s.servers)
-                        .unwrap_or_default(),
-                ),
+                // In-memory cache of the sqlite servers table; mutations go
+                // through the commands.
+                settings: std::sync::Mutex::new(servers),
                 db,
                 queue,
                 engines: tokio::sync::Mutex::new(std::collections::HashMap::new()),
@@ -74,6 +84,8 @@ pub fn run() {
             crate::commands::connect_chat,
             crate::commands::delete_server,
             crate::commands::get_settings_view,
+            crate::commands::get_download_dir,
+            crate::commands::set_download_dir,
             crate::commands::fetch_chats,
             crate::commands::probe_servers,
             crate::commands::load_catalog,
@@ -86,9 +98,12 @@ pub fn run() {
             crate::commands::pause_download,
             crate::commands::resume_download,
             crate::commands::cancel_download,
+            crate::commands::list_download_history,
+            crate::commands::remove_download_history,
             crate::commands::reveal_in_folder,
             crate::commands::open_file,
             crate::commands::open_url,
+            crate::commands::file_exists,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

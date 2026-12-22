@@ -10,10 +10,36 @@ use crate::api::{ArchiveClient, ApiChatRow, ListParams};
 use crate::downloader::{DownloadEvent, DownloadItem, EventSink, Queue};
 use crate::resolver;
 use crate::session::{self, Engine, SessionViewAdapter};
-use crate::settings::{self, ServerEntry, Settings};
 use crate::source::GrammersSource;
 use crate::state::StateDb;
 use crate::types::MediaFileRow;
+
+/// In-memory settings cache entry: the full server row, token included
+/// (loaded from sqlite at startup, written on connect). Never serialized to
+/// the webview.
+#[derive(Debug, Clone)]
+pub struct ServerEntry {
+    pub id: String,
+    pub api_base_url: String,
+    pub bearer_key: String,
+    pub chat_id: Option<i64>,
+    pub chat_title: Option<String>,
+}
+
+impl ServerEntry {
+    fn validate(&self) -> Result<(), String> {
+        let base = self.api_base_url.trim();
+        let ok = (base.starts_with("http://") || base.starts_with("https://"))
+            && base.trim_start_matches("http://").trim_start_matches("https://").len() > 0;
+        if !ok {
+            return Err("api_base_url must be an http(s) URL".into());
+        }
+        if self.bearer_key.trim().is_empty() {
+            return Err("token must not be empty".into());
+        }
+        Ok(())
+    }
+}
 
 pub struct AppState {
     pub settings: Mutex<Vec<ServerEntry>>,
@@ -73,12 +99,14 @@ impl EventSink for TauriSink {
             DownloadEvent::Flood { wait_seconds } => {
                 self.app.emit("download://flood", json!({ "wait_seconds": wait_seconds }))
             }
-            DownloadEvent::Done { id, path } => self
-                .app
-                .emit("download://done", json!({ "id": id, "path": path.to_string_lossy() })),
-            DownloadEvent::Failed { id, error } => {
-                self.app.emit("download://failed", json!({ "id": id, "error": error }))
-            }
+            DownloadEvent::Done { id, file_unique_id, path } => self.app.emit(
+                "download://done",
+                json!({ "id": id, "file_unique_id": file_unique_id, "path": path.to_string_lossy() }),
+            ),
+            DownloadEvent::Failed { id, file_unique_id, error } => self.app.emit(
+                "download://failed",
+                json!({ "id": id, "file_unique_id": file_unique_id, "error": error }),
+            ),
             DownloadEvent::Unavailable { id } => {
                 self.app.emit("download://unavailable", json!({ "id": id }))
             }
@@ -104,15 +132,6 @@ fn remove_session_file(app: &AppHandle, server_id: &str) {
     }
 }
 
-/// Persist the given server list to disk (validated before callers mutate state).
-fn persist_servers(app: &AppHandle, servers: &[ServerEntry]) -> Result<(), String> {
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    settings::save_settings(&app_data, &Settings {
-        servers: servers.to_vec(),
-    })
-    .map_err(|e| e.to_string())
-}
-
 /// Webview-safe view: id + base URL + chat title, never the token.
 #[derive(Serialize)]
 pub struct ServerView {
@@ -132,6 +151,43 @@ pub fn list_servers(state: State<'_, AppState>) -> Result<Vec<ServerView>, Strin
             chat_title: s.chat_title.clone(),
         })
         .collect())
+}
+
+/// Persist one connected server: the row (token included) is the whole
+/// truth — upsert, then replaced rows go away, cache last. A failure
+/// anywhere leaves the old state fully intact (no zombie rows).
+async fn save_server_entry(
+    state: &AppState,
+    entry: ServerEntry,
+    replaced: &[String],
+) -> Result<(), String> {
+    // Single store now: the row (with its token) is the whole truth, so a
+    // failure leaves the old state intact by construction.
+    state
+        .db
+        .upsert_server(crate::state::ServerRow {
+            id: entry.id.clone(),
+            api_base_url: entry.api_base_url.clone(),
+            bearer_key: entry.bearer_key.clone(),
+            chat_id: entry.chat_id,
+            chat_title: entry.chat_title.clone(),
+        })
+        .await
+        .map_err(|e| format!("save server: {e}"))?;
+    // Replaced rows die in the store too — the old settings.json rewrite
+    // removed them wholesale, and so must sqlite (no zombies after restart).
+    for id in replaced {
+        state
+            .db
+            .delete_server_row(id)
+            .await
+            .map_err(|e| format!("replace server: {e}"))?;
+    }
+    let mut new_servers = state.settings.lock().unwrap().clone();
+    new_servers.retain(|s| !replaced.contains(&s.id));
+    new_servers.push(entry);
+    *state.settings.lock().unwrap() = new_servers;
+    Ok(())
 }
 
 /// Connect a chat: swap the login code for a token and save it as a new entry.
@@ -157,18 +213,17 @@ pub async fn connect_chat(
     entry.validate().map_err(|e| e.to_string())?;
 
     let norm = |u: &str| u.trim().trim_end_matches('/').to_string();
-    let mut new_servers = state.settings.lock().unwrap().clone();
-    let replaced: Vec<String> = new_servers
+    let replaced: Vec<String> = state
+        .settings
+        .lock()
+        .unwrap()
         .iter()
         .filter(|s| {
             norm(&s.api_base_url) == norm(&entry.api_base_url) && s.chat_id == entry.chat_id
         })
         .map(|s| s.id.clone())
         .collect();
-    new_servers.retain(|s| !replaced.contains(&s.id));
-    new_servers.push(entry.clone());
-    persist_servers(&app, &new_servers)?;
-    *state.settings.lock().unwrap() = new_servers;
+    save_server_entry(&state, entry.clone(), &replaced).await?;
     for id in replaced {
         state.engines.lock().await.remove(&id);
         remove_session_file(&app, &id);
@@ -182,10 +237,12 @@ pub async fn delete_server(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    let mut new_servers = state.settings.lock().unwrap().clone();
-    new_servers.retain(|s| s.id != id);
-    persist_servers(&app, &new_servers)?;
-    *state.settings.lock().unwrap() = new_servers;
+    state
+        .db
+        .delete_server_row(&id)
+        .await
+        .map_err(|e| format!("delete server: {e}"))?;
+    state.settings.lock().unwrap().retain(|s| s.id != id);
     state.engines.lock().await.remove(&id);
     remove_session_file(&app, &id);
     Ok(())
@@ -196,6 +253,44 @@ pub fn get_settings_view(state: State<'_, AppState>) -> Result<serde_json::Value
     // Never echo the bearer key to the webview.
     let configured = !state.settings.lock().unwrap().is_empty();
     Ok(json!({ "configured": configured }))
+}
+
+/// The saved download folder, or the OS Downloads folder when none is saved.
+#[tauri::command]
+pub async fn get_download_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let saved = state
+        .db
+        .get_config("download_dir")
+        .await
+        .map_err(|e| e.to_string())?;
+    resolve_download_dir(saved, &app).await
+}
+
+/// Saved value wins; otherwise the OS default. Generic over the runtime so
+/// the MockRuntime harness can exercise the saved-wins path.
+async fn resolve_download_dir<R: tauri::Runtime>(
+    saved: Option<String>,
+    app: &tauri::AppHandle<R>,
+) -> Result<String, String> {
+    if let Some(dir) = saved {
+        return Ok(dir);
+    }
+    app.path()
+        .download_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| format!("download dir: {e}"))
+}
+
+#[tauri::command]
+pub async fn set_download_dir(state: State<'_, AppState>, dir: String) -> Result<(), String> {
+    state
+        .db
+        .set_config("download_dir", &dir)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// After the connect awaits, the settings entry may have changed (an edit or
@@ -615,12 +710,13 @@ pub async fn enqueue_youtube_download<R: tauri::Runtime>(
             }
         }
         // Cancel path: cancel_download removed + killed the child; stdout
-        // closed early and there is no Child left to wait on.
+        // closed early and there is no Child left to wait on. Cancels are
+        // never history.
         let state = app2.state::<AppState>();
         let Some(mut child) = state.yt_runs.lock().unwrap().remove(&run_id) else {
             let _ = app2.emit(
                 "download://failed",
-                json!({ "id": run_id, "error": "cancelled" }),
+                json!({ "id": run_id, "file_unique_id": run_url, "error": "cancelled" }),
             );
             return;
         };
@@ -637,14 +733,52 @@ pub async fn enqueue_youtube_download<R: tauri::Runtime>(
         };
         match outcome {
             Ok(path) => {
-                let _ = app2.emit("download://done", json!({ "id": run_id, "path": path }));
+                let name = std::path::Path::new(&path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&run_url)
+                    .to_string();
+                // yt rows use (0, 0) chat/message: no catalog coupling, so
+                // trashing one never clears a catalog badge.
+                let _ = state.db.mark_downloaded(&run_url, 0, 0, &path, &name).await;
+                let _ = app2.emit(
+                    "download://done",
+                    json!({ "id": run_id, "file_unique_id": run_url, "path": path }),
+                );
             }
             Err(error) => {
-                let _ = app2.emit("download://failed", json!({ "id": run_id, "error": error }));
+                let _ = state.db.mark_failed(&run_url, &run_url, &error).await;
+                let _ = app2.emit(
+                    "download://failed",
+                    json!({ "id": run_id, "file_unique_id": run_url, "error": error }),
+                );
             }
         }
     });
     Ok(id)
+}
+
+/// The persisted downloads history (done + failed), newest first — the
+/// panel restores this after a reload.
+#[tauri::command]
+pub async fn list_download_history(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::state::HistoryRow>, String> {
+    state.db.list_history().await.map_err(|e| e.to_string())
+}
+
+/// "Remove from list" for a history row: drops it from both tables. The
+/// file on disk stays.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_download_history(
+    state: State<'_, AppState>,
+    file_unique_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_history_row(&file_unique_id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -691,6 +825,12 @@ pub fn open_file(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
     crate::reveal::open_url(&url)
+}
+
+/// Whether the downloaded file is still on disk (missing-file row state).
+#[tauri::command]
+pub fn file_exists(path: String) -> bool {
+    crate::reveal::exists(&path)
 }
 
 #[cfg(test)]
@@ -1098,12 +1238,13 @@ mod tests {
 
     /// Managed state for webview-shape tests: one server whose bearer key is a
     /// distinctive secret that must never appear in any response.
-    async fn shape_test_app() -> tauri::App<tauri::test::MockRuntime> {
+    async fn shape_test_app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
         let app = tauri::test::mock_builder()
             .invoke_handler(tauri::generate_handler![
                 list_servers,
                 get_settings_view,
-                probe_servers
+                probe_servers,
+                list_download_history
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -1130,7 +1271,8 @@ mod tests {
             connect_guards: Mutex::new(HashMap::new()),
             yt_runs: Mutex::new(HashMap::new()),
         });
-        app
+        // The TempDir guard must outlive the test: the db lives inside it.
+        (app, tmp)
     }
 
     async fn invoke_on(app: &tauri::App<tauri::test::MockRuntime>, cmd: &str) -> String {
@@ -1164,7 +1306,7 @@ mod tests {
     /// response shapes are exactly `{id, api_base_url}` / `{configured}`.
     #[tokio::test]
     async fn server_responses_never_contain_the_bearer_key() {
-        let app = shape_test_app().await;
+        let (app, _db_path) = shape_test_app().await;
         let servers = invoke_on(&app, "list_servers").await;
         assert!(servers.contains("srv-shape"), "{servers}");
         assert!(servers.contains("shape.local"), "{servers}");
@@ -1173,4 +1315,104 @@ mod tests {
         assert_eq!(view, r#"{"configured":true}"#);
         assert!(!view.contains("SECRET-KEY-VALUE"), "{view}");
     }
+
+    // Note: the old bearer_keys_never_reach_disk pin was removed by design
+    // (spec 2026-12-22-token-to-sqlite): the token now lives in this sqlite
+    // file, 0600 on unix. The IPC boundary pin above still holds — the token
+    // never crosses to the webview.
+
+    // --- connect replacement (final-review Important 1) ---
+
+    /// A replaced server must not survive in sqlite: the old code (wholesale
+    /// settings.json rewrite) removed replaced rows permanently; the sqlite
+    /// swap must too, or they resurrect as token-less zombies after restart.
+    #[tokio::test]
+    async fn save_server_entry_deletes_replaced_rows_and_tokens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap(),
+        );
+        db.upsert_server(crate::state::ServerRow {
+            id: "old-1".into(),
+            api_base_url: "https://x.example.com".into(),
+            bearer_key: "old-token".into(),
+            chat_id: Some(-100),
+            chat_title: None,
+        })
+        .await
+        .unwrap();
+        let state = AppState {
+            settings: Mutex::new(vec![ServerEntry {
+                id: "old-1".into(),
+                api_base_url: "https://x.example.com".into(),
+                bearer_key: "old-token".into(),
+                chat_id: Some(-100),
+                chat_title: None,
+            }]),
+            db: std::sync::Arc::clone(&db),
+            queue: Arc::new(Queue::new(
+                db.clone(),
+                Arc::new(TestSleeper),
+                Arc::new(TestSpace),
+                Arc::new(CountingSink(AtomicU8::new(0))),
+                Arc::new(DeadResolver),
+            )),
+            engines: tokio::sync::Mutex::new(HashMap::new()),
+            thumbs_memo: Mutex::new(HashMap::new()),
+            connect_guards: Mutex::new(HashMap::new()),
+            yt_runs: Mutex::new(HashMap::new()),
+        };
+        save_server_entry(
+            &state,
+            ServerEntry {
+                id: "new-1".into(),
+                api_base_url: "https://x.example.com".into(),
+                bearer_key: "new-token".into(),
+                chat_id: Some(-100),
+                chat_title: Some("Archive".into()),
+            },
+            &["old-1".to_string()],
+        )
+        .await
+        .unwrap();
+        // The store keeps only the new row — with its token; the old row
+        // (and its token) is gone.
+        let rows = db.list_server_rows().await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "new-1");
+        assert_eq!(rows[0].bearer_key, "new-token");
+        // And the cache reflects the same truth.
+        let cache = state.settings.lock().unwrap();
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[0].id, "new-1");
+        assert_eq!(cache[0].bearer_key, "new-token");
+    }
+
+    // --- download folder setting (spec 2026-12-22-storage-unification) ---
+
+    /// T5: the history read exists over IPC (shape pin). The yt lane's
+    /// writes are two straight calls into the Task-1-tested db methods.
+    #[tokio::test]
+    async fn list_download_history_returns_an_empty_array_over_ipc() {
+        let (app, _db_dir) = shape_test_app().await;
+        let v = invoke_on(&app, "list_download_history").await;
+        assert_eq!(v, "[]");
+    }
+
+    /// T3 pin: the saved config value wins over the OS default. The old
+    /// settings.json wipe-bug class is structurally gone — servers and
+    /// config are separate sqlite tables (pinned by the state.rs tests).
+    #[tokio::test]
+    async fn saved_download_dir_wins_over_the_os_default() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let dir = resolve_download_dir(Some("/x/dl".into()), &app.handle())
+            .await
+            .unwrap();
+        assert_eq!(dir, "/x/dl");
+    }
+
+    // get_download_dir/set_download_dir read/write the sqlite config table;
+    // file_exists is pinned by reveal::exists tests.
 }

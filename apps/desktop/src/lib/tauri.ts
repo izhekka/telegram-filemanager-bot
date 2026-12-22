@@ -41,6 +41,12 @@ export const enqueueDownload = (
 export const openFolderDialog = (): Promise<string | null> =>
   open({ directory: true, multiple: false });
 
+/** Saved download folder, or the OS Downloads folder when none is saved. */
+export const getDownloadDir = (): Promise<string> => invoke("get_download_dir");
+
+export const setDownloadDir = (dir: string): Promise<void> =>
+  invoke("set_download_dir", { dir });
+
 export const listServers = (): Promise<ServerInfo[]> => invoke("list_servers");
 
 /** Swap the bot's /login code for an access token; returns the new connection id. */
@@ -70,6 +76,22 @@ export const probeServers = (): Promise<ProbeView[]> => invoke("probe_servers");
 export const getSettingsView = (): Promise<{ configured: boolean }> =>
   invoke("get_settings_view");
 
+/** One row of the persisted downloads history (done or failed). */
+export interface HistoryRow {
+  kind: "done" | "failed";
+  file_unique_id: string;
+  name: string | null;
+  path: string | null;
+  error: string | null;
+  at: number;
+}
+
+export const listDownloadHistory = (): Promise<HistoryRow[]> =>
+  invoke("list_download_history");
+
+export const removeDownloadHistory = (fileUniqueId: string): Promise<void> =>
+  invoke("remove_download_history", { file_unique_id: fileUniqueId });
+
 export const pauseDownload = (id: string): Promise<void> => invoke("pause_download", { id });
 export const resumeDownload = (id: string): Promise<void> => invoke("resume_download", { id });
 export const cancelDownload = (id: string): Promise<void> => invoke("cancel_download", { id });
@@ -77,6 +99,9 @@ export const cancelDownload = (id: string): Promise<void> => invoke("cancel_down
 export const revealInFolder = (path: string): Promise<void> => invoke("reveal_in_folder", { path });
 export const openFile = (path: string): Promise<void> => invoke("open_file", { path });
 export const openUrl = (url: string): Promise<void> => invoke("open_url", { url });
+
+/** Whether the file is still on disk (missing-file row state in the panel). */
+export const fileExists = (path: string): Promise<boolean> => invoke("file_exists", { path });
 export const enqueueYouTubeDownload = (
   url: string,
   dir: string,

@@ -48,10 +48,13 @@ pub enum DownloadEvent {
     },
     Done {
         id: String,
+        /// Lets the panel supersede the matching history row (same file).
+        file_unique_id: String,
         path: PathBuf,
     },
     Failed {
         id: String,
+        file_unique_id: String,
         error: String,
     },
     Unavailable {
@@ -189,27 +192,49 @@ impl Queue {
         }
     }
 
+    /// Persist a real failure as a history row and surface it. Cancels and
+    /// `unavailable` never go through here — user-cancelled items are not
+    /// history, and gone messages have their own table.
+    async fn fail_item(
+        &self,
+        id: &str,
+        file_unique_id: &str,
+        display_name: &str,
+        error: String,
+    ) {
+        // Best-effort: a history-write failure must not eat the event.
+        let _ = self.state.mark_failed(file_unique_id, display_name, &error).await;
+        self.sink.emit(&DownloadEvent::Failed {
+            id: id.to_string(),
+            file_unique_id: file_unique_id.to_string(),
+            error,
+        });
+    }
+
     async fn process(&self, item: DownloadItem) {
         let id = item.id.clone();
         let chat_id = item.row.chat_id;
         let message_id = item.row.message_id;
         let file_unique_id = item.row.file_unique_id.clone();
 
-        // 1. Cancelled before it ever started (plan step 1).
+        // 1. Cancelled before it ever started (plan step 1). Cancels are
+        // never history: the user removed it deliberately.
         if self.cancelled.lock().unwrap().remove(&id) {
             self.sink.emit(&DownloadEvent::Failed {
                 id,
+                file_unique_id: file_unique_id.clone(),
                 error: "cancelled".into(),
             });
             return;
         }
         *self.current.lock().unwrap() = Some(id.clone());
 
-        let fail = |id: &str, error: String| {
-            self.sink.emit(&DownloadEvent::Failed {
-                id: id.to_string(),
-                error,
-            });
+        // Display name for history rows: the Telegram file name when known
+        // and non-empty, else the unique id (the final path's basename is
+        // not known yet — it is derived at completion).
+        let display_name = match item.row.file_name.as_deref() {
+            Some(n) if !n.trim().is_empty() => n.to_string(),
+            _ => file_unique_id.clone(),
         };
 
         // Resolve this item's download source (serial queue: the resolver is
@@ -217,7 +242,7 @@ impl Queue {
         let source = match self.resolver.resolve(&item.server_id).await {
             Ok(s) => s,
             Err(e) => {
-                fail(&id, format!("engine unavailable: {e}"));
+                self.fail_item(&id, &file_unique_id, &display_name, format!("engine unavailable: {e}")).await;
                 *self.current.lock().unwrap() = None;
                 return;
             }
@@ -240,7 +265,7 @@ impl Queue {
                 Err(SourceError::Transport(e)) => {
                     transport_attempts += 1;
                     if transport_attempts >= MAX_TRANSPORT_ATTEMPTS {
-                        fail(&id, e);
+                        self.fail_item(&id, &file_unique_id, &display_name, e).await;
                         *self.current.lock().unwrap() = None;
                         return;
                     }
@@ -251,7 +276,7 @@ impl Queue {
 
         // 3. Disk check BEFORE any file/network work (plan step 3, test-pinned).
         if self.space.free_bytes(&item.dir) < info.size + info.size / 10 {
-            fail(&id, "not enough free disk space".into());
+            self.fail_item(&id, &file_unique_id, &display_name, "not enough free disk space".into()).await;
             *self.current.lock().unwrap() = None;
             return;
         }
@@ -268,14 +293,14 @@ impl Queue {
             match File::options().append(true).open(&part).await {
                 Ok(f) => {
                     if let Err(e) = f.set_len(aligned).await {
-                        fail(&id, format!("resume failed: {e}"));
+                        self.fail_item(&id, &file_unique_id, &display_name, format!("resume failed: {e}")).await;
                         *self.current.lock().unwrap() = None;
                         return;
                     }
                     (f, aligned, skip_count(aligned))
                 }
                 Err(e) => {
-                    fail(&id, format!("resume failed: {e}"));
+                    self.fail_item(&id, &file_unique_id, &display_name, format!("resume failed: {e}")).await;
                     *self.current.lock().unwrap() = None;
                     return;
                 }
@@ -285,13 +310,13 @@ impl Queue {
                 Ok(f) => match f.set_len(info.size).await {
                     Ok(()) => (f, 0, 0),
                     Err(e) => {
-                        fail(&id, format!("pre-allocation failed: {e}"));
+                        self.fail_item(&id, &file_unique_id, &display_name, format!("pre-allocation failed: {e}")).await;
                         *self.current.lock().unwrap() = None;
                         return;
                     }
                 },
                 Err(e) => {
-                    fail(&id, format!("part file open failed: {e}"));
+                    self.fail_item(&id, &file_unique_id, &display_name, format!("part file open failed: {e}")).await;
                     *self.current.lock().unwrap() = None;
                     return;
                 }
@@ -314,6 +339,7 @@ impl Queue {
                 if self.cancelled.lock().unwrap().remove(&id) {
                     self.sink.emit(&DownloadEvent::Failed {
                         id,
+                        file_unique_id: file_unique_id.clone(),
                         error: "cancelled".into(),
                     });
                     *self.current.lock().unwrap() = None;
@@ -322,7 +348,7 @@ impl Queue {
                 match chunk {
                     Ok(bytes) => {
                         if let Err(e) = file.write_all(&bytes).await {
-                            fail(&id, format!("write failed: {e}"));
+                            self.fail_item(&id, &file_unique_id, &display_name, format!("write failed: {e}")).await;
                             *self.current.lock().unwrap() = None;
                             return;
                         }
@@ -348,7 +374,7 @@ impl Queue {
                     Err(SourceError::Transport(e)) => {
                         transport_attempts += 1;
                         if transport_attempts >= MAX_TRANSPORT_ATTEMPTS {
-                            fail(&id, e);
+                            self.fail_item(&id, &file_unique_id, &display_name, e).await;
                             *self.current.lock().unwrap() = None;
                             return;
                         }
@@ -365,16 +391,27 @@ impl Queue {
         // 7. Completion: rename only when the received bytes match the total.
         if received == info.size {
             if let Err(e) = file.sync_all().await {
-                fail(&id, format!("sync failed: {e}"));
+                self.fail_item(&id, &file_unique_id, &display_name, format!("sync failed: {e}")).await;
                 *self.current.lock().unwrap() = None;
                 return;
             }
             drop(file);
             if let Err(e) = std::fs::rename(&part, &final_path) {
-                fail(&id, format!("rename failed: {e}"));
+                self.fail_item(&id, &file_unique_id, &display_name, format!("rename failed: {e}")).await;
                 *self.current.lock().unwrap() = None;
                 return;
             }
+            // History name: the catalog name when present, else the saved
+            // file's basename — what the user sees in their Downloads folder
+            // (photos/voice notes have no catalog name at all).
+            let stored_name = match item.row.file_name.as_deref() {
+                Some(n) if !n.trim().is_empty() => n.to_string(),
+                _ => final_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&file_unique_id)
+                    .to_string(),
+            };
             let _ = self
                 .state
                 .mark_downloaded(
@@ -382,15 +419,17 @@ impl Queue {
                     chat_id,
                     message_id,
                     &final_path.to_string_lossy(),
+                    &stored_name,
                 )
                 .await;
             self.sink.emit(&DownloadEvent::Done {
                 id,
+                file_unique_id,
                 path: final_path,
             });
         } else {
             let _ = file.set_len(received).await; // truncated .part stays for resume
-            fail(&id, "download incomplete: size mismatch".into());
+            self.fail_item(&id, &file_unique_id, &display_name, "download incomplete: size mismatch".into()).await;
         }
         // 8. Clear `current` at the end of every item.
         *self.current.lock().unwrap() = None;
@@ -449,10 +488,15 @@ mod tests {
         }
     }
 
-    struct MockSpace(u64);
+    struct MockSpace(std::sync::atomic::AtomicU64);
+    impl MockSpace {
+        fn set(&self, v: u64) {
+            self.0.store(v, Ordering::SeqCst);
+        }
+    }
     impl SpaceProbe for MockSpace {
         fn free_bytes(&self, _dir: &Path) -> u64 {
-            self.0
+            self.0.load(Ordering::SeqCst)
         }
     }
 
@@ -742,6 +786,7 @@ mod tests {
         sink: Arc<VecSink>,
         sleeper: Arc<InstantSleeper>,
         source: Arc<MockSource>,
+        space: Arc<MockSpace>,
         queue: Arc<Queue>,
     }
 
@@ -753,10 +798,11 @@ mod tests {
         let sink = Arc::new(VecSink::new());
         let sleeper = Arc::new(InstantSleeper::new());
         let source = Arc::new(MockSource::new());
+        let space = Arc::new(MockSpace(u64::MAX.into()));
         let queue = Arc::new(Queue::new(
             db.clone(),
             sleeper.clone(),
-            Arc::new(MockSpace(u64::MAX)),
+            space.clone(),
             sink.clone(),
             Arc::new(FixedResolver(source.clone())),
         ));
@@ -767,6 +813,7 @@ mod tests {
             sink,
             sleeper,
             source,
+            space,
             queue,
         }
     }
@@ -1068,7 +1115,7 @@ mod tests {
         let queue = Arc::new(Queue::new(
             db,
             Arc::new(InstantSleeper::new()),
-            Arc::new(MockSpace(500_000)), // < size + 10%
+            Arc::new(MockSpace(500_000u64.into())), // < size + 10%
             sink.clone(),
             Arc::new(FixedResolver(source.clone())),
         ));
@@ -1147,7 +1194,7 @@ mod tests {
         let queue = Arc::new(Queue::new(
             db,
             Arc::new(InstantSleeper::new()),
-            Arc::new(MockSpace(u64::MAX)),
+            Arc::new(MockSpace(u64::MAX.into())),
             sink.clone(),
             Arc::new(MapResolver(map)),
         ));
@@ -1190,7 +1237,7 @@ mod tests {
         let queue = Arc::new(Queue::new(
             db,
             Arc::new(InstantSleeper::new()),
-            Arc::new(MockSpace(u64::MAX)),
+            Arc::new(MockSpace(u64::MAX.into())),
             sink.clone(),
             Arc::new(MapResolver(map)),
         ));
@@ -1217,5 +1264,128 @@ mod tests {
             DownloadEvent::Failed { error, .. } => error.contains(needle),
             _ => false,
         })
+    }
+
+    // ---------- failure persistence (spec 2026-12-22-storage-unification) ----------
+
+    use crate::state::HistoryKind;
+
+    #[tokio::test]
+    async fn engine_failure_persists_a_failed_row() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(StateDb::open(&tmp.path().join("state.sqlite")).await.unwrap());
+        let sink = Arc::new(VecSink::new());
+        let queue = Arc::new(Queue::new(
+            db.clone(),
+            Arc::new(InstantSleeper::new()),
+            Arc::new(MockSpace(u64::MAX.into())),
+            sink.clone(),
+            // No engine for any server: the resolver fails the item.
+            Arc::new(MapResolver(std::collections::HashMap::new())),
+        ));
+        queue.enqueue(item(1, &dir));
+        let q = queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&sink, |e| matches!(e, DownloadEvent::Failed { .. }), 1).await;
+        handle.abort();
+        let hist = db.list_history().await.unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].kind, HistoryKind::Failed);
+        assert_eq!(hist[0].file_unique_id, "u1");
+        assert_eq!(hist[0].name.as_deref(), Some("clip.mp4"));
+        assert!(hist[0].error.as_deref().unwrap_or("").contains("engine"));
+    }
+
+    #[tokio::test]
+    async fn cancelled_failure_persists_nothing() {
+        let f = fixture().await;
+        f.source
+            .add(1, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        let it = item(1, &f.dir);
+        let id = f.queue.enqueue(it);
+        f.queue.cancel(&id);
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(
+            &f.sink,
+            |e| matches!(e, DownloadEvent::Failed { error, .. } if error == "cancelled"),
+            1,
+        )
+        .await;
+        handle.abort();
+        assert!(
+            f.db.list_history().await.unwrap().is_empty(),
+            "a user cancel is not history"
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_persists_no_history_row() {
+        let f = fixture().await;
+        f.source.add_gone(1);
+        f.queue.enqueue(item(1, &f.dir));
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Unavailable { .. }), 1).await;
+        handle.abort();
+        assert!(f.db.list_history().await.unwrap().is_empty());
+        assert!(f.db.is_unavailable(-1001234567890, 1).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn failure_then_success_leaves_one_done_row() {
+        let f = fixture().await;
+        f.source
+            .add(1, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        // Too little disk: the item fails fast before any transfer.
+        f.space.set(0);
+        f.queue.enqueue(item(1, &f.dir));
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Failed { .. }), 1).await;
+        // Space restored: the same file downloads; the failed row must clear.
+        f.space.set(u64::MAX);
+        f.queue.enqueue(item(1, &f.dir));
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Done { .. }), 1).await;
+        handle.abort();
+        let hist = f.db.list_history().await.unwrap();
+        assert_eq!(hist.len(), 1, "no stale failed pair after the retry");
+        assert_eq!(hist[0].kind, HistoryKind::Done);
+    }
+
+    /// A nameless catalog row (photos, voice notes) must not store the raw
+    /// unique id as the history name: the saved file's basename is the name
+    /// the user actually sees in their Downloads folder.
+    #[tokio::test]
+    async fn done_row_without_catalog_name_stores_the_file_basename() {
+        let f = fixture().await;
+        f.source
+            .add(1, CHUNK_SIZE as u64, vec![chunk(CHUNK_SIZE as usize)], None);
+        let mut it = item(1, &f.dir);
+        it.row.file_name = Some(String::new()); // photos: no catalog name
+        f.queue.enqueue(it);
+        let q = f.queue.clone();
+        let handle = tokio::spawn(async move { q.run().await });
+        wait_for(&f.sink, |e| matches!(e, DownloadEvent::Done { .. }), 1).await;
+        handle.abort();
+        let hist = f.db.list_history().await.unwrap();
+        assert_eq!(hist.len(), 1);
+        let name = hist[0].name.as_deref().unwrap_or("");
+        // The contract: the stored name is the saved file's basename —
+        // exactly what the user sees in their Downloads folder.
+        let done_path = f
+            .sink
+            .events()
+            .iter()
+            .find_map(|e| match e {
+                DownloadEvent::Done { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .expect("done event");
+        let base = done_path.file_name().unwrap().to_string_lossy().to_string();
+        assert!(!base.is_empty());
+        assert_eq!(name, base);
     }
 }
